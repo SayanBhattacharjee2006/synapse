@@ -1,7 +1,6 @@
 from .prompt import get_retrieval_eval_prompt
 from .schema import RetrievalEvalSchema
-from app.ai.llm import llm
-
+from ..llm import evaluator_llm as llm
 
 async def retrieval_evaluation(
     question: str,

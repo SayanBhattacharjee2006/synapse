@@ -7,7 +7,7 @@ import langsmith as ls
 from app.ai.llm import llm as default_llm
 from app.core.logging import logger
 from app.features.chat.application.interfaces.chat_engine import ChatEngine
-from app.features.chat.application.models import ChatEvent
+from app.features.chat.application.models import ChatEvent, extract_text
 
 STATUS_BY_NODE = {
     "evaluator": {
@@ -124,11 +124,7 @@ class LangGraphChatEngine(ChatEngine):
                     and event.get("metadata", {}).get("langgraph_node") == "llm"
                 ):
                     chunk = event.get("data", {}).get("chunk")
-                    token = (
-                        chunk.content
-                        if hasattr(chunk, "content")
-                        else str(chunk or "")
-                    )
+                    token = extract_text(chunk)
                     if token:
                         yield ChatEvent(event_type="tokens", data=token)
 
@@ -159,5 +155,5 @@ class LangGraphChatEngine(ChatEngine):
                 HumanMessage(content=content),
             ]
         )
-        return str(title_response.content).strip()
+        return extract_text(title_response).strip()
 

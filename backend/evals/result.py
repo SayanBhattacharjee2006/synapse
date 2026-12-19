@@ -50,6 +50,16 @@ def result_aggregator(results):
     low_retrieval_relevance = []
     low_retrieval_completeness = []
 
+    retrieval_tracking = {
+        "executed": 0,
+        "not_executed": 0,
+        "evaluation_missing_after_execution": 0,
+        "evaluation_present_without_execution": 0,
+    }
+
+    retrieval_evaluation_missing = []
+    retrieval_evaluation_inconsistent = []
+
     # Process results
 
     for result in results:
@@ -107,23 +117,39 @@ def result_aggregator(results):
 
         # Retrieval evaluation
 
+        retrieval_executed = result["document_retrieval_executed"]
+
         retrieval_eval = result.get("retrieval_evaluation")
+
+        if retrieval_executed:
+            retrieval_tracking["executed"] += 1
+        else:
+            retrieval_tracking["not_executed"] += 1
 
         if retrieval_eval is not None:
 
-            total_retrieval_relevance += retrieval_eval.relevance
-            total_retrieval_completeness += retrieval_eval.completeness
-            retrieval_count += 1
+            if not retrieval_executed:
+                retrieval_tracking["evaluation_present_without_execution"] += 1
+                retrieval_evaluation_inconsistent.append(result)
 
-            route_stat["retrieval_relevance"] += retrieval_eval.relevance
-            route_stat["retrieval_completeness"] += retrieval_eval.completeness
-            route_stat["retrieval_count"] += 1
+            else:
+                total_retrieval_relevance += retrieval_eval.relevance
+                total_retrieval_completeness += retrieval_eval.completeness
+                retrieval_count += 1
 
-            if retrieval_eval.relevance < 3:
-                low_retrieval_relevance.append(result)
+                route_stat["retrieval_relevance"] += retrieval_eval.relevance
+                route_stat["retrieval_completeness"] += retrieval_eval.completeness
+                route_stat["retrieval_count"] += 1
 
-            if retrieval_eval.completeness < 3:
-                low_retrieval_completeness.append(result)
+                if retrieval_eval.relevance < 3:
+                    low_retrieval_relevance.append(result)
+
+                if retrieval_eval.completeness < 3:
+                    low_retrieval_completeness.append(result)
+
+        elif expected_route in {"rag", "both"} and retrieval_executed:
+            retrieval_tracking["evaluation_missing_after_execution"] += 1
+            retrieval_evaluation_missing.append(result)
 
     # Per-route metrics
 
@@ -178,53 +204,29 @@ def result_aggregator(results):
 
     aggregated_result = {
         "total_tests": total_tests,
-
         "metrics": {
             "router_accuracy": (
-                correct_router_count / total_tests * 100
-                if total_tests
-                else 0
+                correct_router_count / total_tests * 100 if total_tests else 0
             ),
-
             "average_correctness": (
-                total_correctness / total_tests
-                if total_tests
-                else 0
+                total_correctness / total_tests if total_tests else 0
             ),
-
-            "average_relevance": (
-                total_relevance / total_tests
-                if total_tests
-                else 0
-            ),
-
+            "average_relevance": (total_relevance / total_tests if total_tests else 0),
             "average_groundedness": (
-                total_groundedness / groundedness_count
-                if groundedness_count
-                else None
+                total_groundedness / groundedness_count if groundedness_count else None
             ),
-
-            "average_overall": (
-                total_overall / total_tests
-                if total_tests
-                else 0
-            ),
-
+            "average_overall": (total_overall / total_tests if total_tests else 0),
             "average_retrieval_relevance": (
-                total_retrieval_relevance / retrieval_count
-                if retrieval_count
-                else None
+                total_retrieval_relevance / retrieval_count if retrieval_count else None
             ),
-
             "average_retrieval_completeness": (
                 total_retrieval_completeness / retrieval_count
                 if retrieval_count
                 else None
             ),
         },
-
+        "retrieval_tracking": retrieval_tracking,
         "by_route": route_results,
-
         "failures": {
             "router": router_failures,
             "answer": answer_failures,
@@ -232,8 +234,9 @@ def result_aggregator(results):
             "low_relevance": low_relevance,
             "low_retrieval_relevance": low_retrieval_relevance,
             "low_retrieval_completeness": low_retrieval_completeness,
+            "retrieval_evaluation_missing": retrieval_evaluation_missing,
+            "retrieval_evaluation_inconsistent": retrieval_evaluation_inconsistent,
         },
-
         # Preserve every individual evaluation result.
         # This is useful for debugging and later persistence.
         "results": results,

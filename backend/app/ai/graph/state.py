@@ -11,7 +11,7 @@ class GraphState(MessagesState):
     retrieved_context: str = ""
     retrieval_found: bool = False
     retrieved_document_names: List[str] = []
-        
+
     web_context: str = ""
     web_sources: List[str] = []
     web_found: bool = False
@@ -27,5 +27,7 @@ class GraphState(MessagesState):
     document_summary_names: List[str] = []
 
     document_aware_web_query: str = ""
+
+    document_retrieval_executed: bool = False
 
     full_context: str = ""

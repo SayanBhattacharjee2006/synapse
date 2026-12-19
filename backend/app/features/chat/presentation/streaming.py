@@ -1,7 +1,7 @@
 import json
 from typing import AsyncIterator
 
-from app.features.chat.application.models import ChatEvent
+from app.features.chat.application.models import ChatEvent, extract_text
 
 
 def format_sse_event(event: ChatEvent) -> str:
@@ -10,9 +10,12 @@ def format_sse_event(event: ChatEvent) -> str:
         token_str = (
             event.data
             if isinstance(event.data, str)
-            else event.data.get("token", "")
+            else extract_text(event.data)
         )
-        return f"data: {token_str}\n\n"
+        if not token_str:
+            return ""
+        lines = token_str.split("\n")
+        return "".join(f"data: {line}\n" for line in lines) + "\n"
 
     elif event.event_type == "done":
         marker = event.data if isinstance(event.data, str) else "[DONE]"
@@ -46,5 +49,6 @@ async def format_sse_stream(
 ) -> AsyncIterator[str]:
     """Asynchronously transform a stream of ChatEvents into SSE text chunks."""
     async for event in event_stream:
-        yield format_sse_event(event)
-
+        formatted = format_sse_event(event)
+        if formatted:
+            yield formatted

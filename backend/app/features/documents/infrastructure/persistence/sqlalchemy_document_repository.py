@@ -13,6 +13,11 @@ from app.features.documents.application.interfaces.document_repository import (
 from app.features.documents.infrastructure.persistence.models import Document
 
 
+def _naive_utc_now() -> datetime:
+    # Document.updated_at is TIMESTAMP WITHOUT TIME ZONE, so asyncpg requires a naive UTC datetime.
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
 class SQLAlchemyDocumentRepository(DocumentRepository):
 
     def __init__(self, session: AsyncSession) -> None:
@@ -133,7 +138,7 @@ class SQLAlchemyDocumentRepository(DocumentRepository):
             .values(
                 processing_status=status,
                 error_message=error_message,
-                updated_at=datetime.now(timezone.utc),
+                updated_at=_naive_utc_now(),
             )
         )
         await self._session.execute(stmt)
@@ -148,7 +153,7 @@ class SQLAlchemyDocumentRepository(DocumentRepository):
     ) -> None:
         values: dict = {
             "upload_status": status,
-            "updated_at": datetime.now(timezone.utc),
+            "updated_at": _naive_utc_now(),
         }
         if confirmed_at is not None:
             values["upload_confirmed_at"] = confirmed_at
@@ -177,7 +182,7 @@ class SQLAlchemyDocumentRepository(DocumentRepository):
             "topics": topics,
             "summary_status": summary_status,
             "summary_generated_at": generated_at or datetime.now(timezone.utc),
-            "updated_at": datetime.now(timezone.utc),
+            "updated_at": _naive_utc_now(),
         }
         stmt = (
             update(Document)
@@ -192,7 +197,7 @@ class SQLAlchemyDocumentRepository(DocumentRepository):
             .where(Document.id == document_id)
             .values(
                 is_deleted=True,
-                updated_at=datetime.now(timezone.utc),
+                updated_at=_naive_utc_now(),
             )
         )
         await self._session.execute(stmt)

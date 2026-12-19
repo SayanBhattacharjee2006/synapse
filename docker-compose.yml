@@ -31,6 +31,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      qdrant:
+        condition: service_healthy
 
   qdrant:
     image: qdrant/qdrant:latest
@@ -41,10 +43,17 @@ services:
       - "6334:6334"
     volumes:
       - qdrant_storage:/qdrant/storage
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:6333/readyz >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
 
 volumes:
   postgres_data:
   qdrant_storage:
+
 
 #Never mount entire project folder without masking .venv
 #Windows .venv is incompatible with Linux containers

@@ -5,30 +5,35 @@ from app.ai.schema import EvaluatorResponseSchema
 from app.ai.rag.summarization.schemas import IntermediateSummary
 from app.contracts.document_profile import DocumentProfile
 
-
+# Normal conversational LLM
 llm = ChatOpenAI(
     api_key=settings.OPENAI_API_KEY,
-    model="gpt-4o-mini",
-    temperature=0.7,
+    model="gpt-6-luna",
     streaming=True,
+    use_responses_api=True,
 )
 
-llm2 = ChatOpenAI(
+
+# Non-streaming LLM for structured outputs
+structured_llm = ChatOpenAI(
     api_key=settings.OPENAI_API_KEY,
-    model="gpt-4o-mini",
-    temperature=0,
+    model="gpt-6-luna",
+    streaming=False,
+    use_responses_api=True,
 )
 
-router_llm = llm2.with_structured_output(
-    EvaluatorResponseSchema
-)
 
-mapper_llm = llm.with_structured_output(
-    IntermediateSummary
-)
+# Router
+router_llm = structured_llm.with_structured_output(EvaluatorResponseSchema)
 
+
+# Document mapper
+mapper_llm = structured_llm.with_structured_output(IntermediateSummary)
+
+
+# Intermediate reducer
 intermediate_reducer_llm = mapper_llm
 
-final_reducer_llm = llm.with_structured_output(
-    DocumentProfile
-)
+
+# Final reducer
+final_reducer_llm = structured_llm.with_structured_output(DocumentProfile)

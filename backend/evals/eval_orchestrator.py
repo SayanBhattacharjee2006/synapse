@@ -3,6 +3,7 @@ import json
 import pprint
 from datetime import datetime
 from pathlib import Path
+from app.core.logging import logger
 from .datasets.upload_dataset import upload_dataset
 from .datasets.validation import validate_dataset
 from .runner.eval_runner import evaluation_runner
@@ -54,7 +55,7 @@ async def orchestrator(json_path: str):
 
     valid_inputs, valid_outputs = validate_dataset(json_path)
 
-    _, generated_outputs = await asyncio.gather(
+    dataset_upload_status, generated_outputs = await asyncio.gather(
         asyncio.to_thread(
             upload_dataset,
             "synapse-golden-v4",
@@ -69,14 +70,8 @@ async def orchestrator(json_path: str):
         ),
     )
 
-    print("------------------------------------------------\n")
-
-    for res in generated_outputs:
-        if res["router_evaluation"] == 0:
-            print(res)
-
-    print("------------------------------------------------\n")
-
+    logger.bind(**dataset_upload_status).info("evaluation.dataset_upload.result")
+    
     aggregated_results = result_aggregator(generated_outputs)
 
     return aggregated_results

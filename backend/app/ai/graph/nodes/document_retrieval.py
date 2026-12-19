@@ -72,9 +72,10 @@ async def retreive_context_node(state: GraphState) -> dict:
         retrieval_found=success,
     ).info("rag.retrieval.completed")
     return {
+        "document_retrieval_executed": True,
         "retrieved_context": context,
         "retrieval_found": success,
         "retrieved_document_names": retrieved_sources,
         "retieved_document_names": retrieved_sources,
+        
     }
-

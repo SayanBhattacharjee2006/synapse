@@ -1,0 +1,1076 @@
+{
+  "total_tests": 40,
+  "metrics": {
+    "router_accuracy": 100.0,
+    "average_correctness": 4.85,
+    "average_relevance": 4.9,
+    "average_groundedness": 4.96875,
+    "average_overall": 4.875,
+    "average_retrieval_relevance": 4.826086956521739,
+    "average_retrieval_completeness": 4.391304347826087
+  },
+  "retrieval_tracking": {
+    "executed": 23,
+    "not_executed": 17,
+    "evaluation_missing_after_execution": 0,
+    "evaluation_present_without_execution": 0
+  },
+  "by_route": {
+    "none": {
+      "tests": 8,
+      "router_accuracy": 100.0,
+      "average_correctness": 5.0,
+      "average_relevance": 5.0,
+      "average_groundedness": null,
+      "average_overall": 5.0,
+      "average_retrieval_relevance": null,
+      "average_retrieval_completeness": null
+    },
+    "rag": {
+      "tests": 18,
+      "router_accuracy": 100.0,
+      "average_correctness": 5.0,
+      "average_relevance": 5.0,
+      "average_groundedness": 5.0,
+      "average_overall": 5.0,
+      "average_retrieval_relevance": 5.0,
+      "average_retrieval_completeness": 5.0
+    },
+    "web": {
+      "tests": 9,
+      "router_accuracy": 100.0,
+      "average_correctness": 4.444444444444445,
+      "average_relevance": 4.555555555555555,
+      "average_groundedness": 4.888888888888889,
+      "average_overall": 4.555555555555555,
+      "average_retrieval_relevance": null,
+      "average_retrieval_completeness": null
+    },
+    "both": {
+      "tests": 5,
+      "router_accuracy": 100.0,
+      "average_correctness": 4.8,
+      "average_relevance": 5.0,
+      "average_groundedness": 5.0,
+      "average_overall": 4.8,
+      "average_retrieval_relevance": 4.2,
+      "average_retrieval_completeness": 2.2
+    }
+  },
+  "failures": {
+    "router": [],
+    "answer": [
+      {
+        "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+        "case_index": 31,
+        "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:31",
+        "question": "Which three players shared the most appearances in the 2025/26 UEFA Champions League?",
+        "expected_answer": "Willian Pacho, Désiré Doué, and Nuno Mendes were tied at 17 appearances.",
+        "generated_answer": "I could not find relevant information from web search.",
+        "expected_route": "web",
+        "predicted_route": "web",
+        "document_retrieval_executed": false,
+        "router_evaluation": 1,
+        "answer_evaluation": {
+          "correctness": 0,
+          "relevance": 1,
+          "groundedness": 4,
+          "overall": 1,
+          "reason": "The answer does not identify the three players or their shared total of 17 appearances. The provided search results do not contain that information, so the statement that relevant information was not found is broadly consistent with the context."
+        },
+        "retrieval_evaluation": null
+      }
+    ],
+    "low_groundedness": [],
+    "low_relevance": [
+      {
+        "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+        "case_index": 31,
+        "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:31",
+        "question": "Which three players shared the most appearances in the 2025/26 UEFA Champions League?",
+        "expected_answer": "Willian Pacho, Désiré Doué, and Nuno Mendes were tied at 17 appearances.",
+        "generated_answer": "I could not find relevant information from web search.",
+        "expected_route": "web",
+        "predicted_route": "web",
+        "document_retrieval_executed": false,
+        "router_evaluation": 1,
+        "answer_evaluation": {
+          "correctness": 0,
+          "relevance": 1,
+          "groundedness": 4,
+          "overall": 1,
+          "reason": "The answer does not identify the three players or their shared total of 17 appearances. The provided search results do not contain that information, so the statement that relevant information was not found is broadly consistent with the context."
+        },
+        "retrieval_evaluation": null
+      }
+    ],
+    "low_retrieval_relevance": [],
+    "low_retrieval_completeness": [
+      {
+        "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+        "case_index": 36,
+        "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:36",
+        "question": "What percentage of Bundesliga revenue excluding transfers came from UCL revenue, and where was the 2025/26 final played?",
+        "expected_answer": "UCL revenue accounted for 6.4%, and the 2025/26 final was played at the Puskás Aréna in Budapest, Hungary.",
+        "generated_answer": "The report says UCL revenue amounted to **6.4%** of the Bundesliga’s total revenue excluding transfers. The 2025/26 Champions League final was scheduled to be played at **Puskás Aréna in Budapest**.",
+        "expected_route": "both",
+        "predicted_route": "both",
+        "document_retrieval_executed": true,
+        "router_evaluation": 1,
+        "answer_evaluation": {
+          "correctness": 5,
+          "relevance": 5,
+          "groundedness": 5,
+          "overall": 5,
+          "reason": "Both details match the expected answer and are supported by the provided contexts: UCL revenue was 6.4%, and the final is at Puskás Aréna in Budapest."
+        },
+        "retrieval_evaluation": {
+          "relevance": 4,
+          "completeness": 2
+        }
+      },
+      {
+        "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+        "case_index": 37,
+        "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:37",
+        "question": "Which club won the UCL in 2000/01 according to the paper, and which club won the 2025/26 final?",
+        "expected_answer": "Bayern Munich won the UCL in 2000/01, while Paris Saint-Germain won the 2025/26 Champions League.",
+        "generated_answer": "According to the paper, **Bayern Munich** won the UCL in 2000/01. The web results report that **Paris Saint-Germain** won the 2025/26 final.",
+        "expected_route": "both",
+        "predicted_route": "both",
+        "document_retrieval_executed": true,
+        "router_evaluation": 1,
+        "answer_evaluation": {
+          "correctness": 5,
+          "relevance": 5,
+          "groundedness": 5,
+          "overall": 5,
+          "reason": "The answer correctly identifies Bayern Munich as the 2000/01 winner and PSG as the 2025/26 final winner. Both claims are supported by the provided document and web contexts, respectively."
+        },
+        "retrieval_evaluation": {
+          "relevance": 4,
+          "completeness": 2
+        }
+      },
+      {
+        "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+        "case_index": 38,
+        "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:38",
+        "question": "How much TV revenue did the paper report for 2004/05, and what was the score in the 2025/26 final before penalties?",
+        "expected_answer": "Bundesliga TV revenue was €321.7 million in 2004/05, and PSG and Arsenal drew 1–1 before PSG won 4–3 on penalties.",
+        "generated_answer": "The paper reports **€321.7 million** in TV revenue for 2004/05. The 2025/26 Champions League final was **1–1 before penalties**.",
+        "expected_route": "both",
+        "predicted_route": "both",
+        "document_retrieval_executed": true,
+        "router_evaluation": 1,
+        "answer_evaluation": {
+          "correctness": 4,
+          "relevance": 5,
+          "groundedness": 5,
+          "overall": 4,
+          "reason": "It correctly gives the €321.7 million TV revenue and the 1–1 score before penalties. It omits that PSG beat Arsenal 4–3 in the shootout, which is included in the expected answer, but the requested pre-penalty score is answered."
+        },
+        "retrieval_evaluation": {
+          "relevance": 4,
+          "completeness": 2
+        }
+      },
+      {
+        "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+        "case_index": 39,
+        "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:39",
+        "question": "How many Bundesliga clubs qualified for the UCL from 1996/97 to 2004/05, and where will the 2026/27 final be held?",
+        "expected_answer": "Nine different Bundesliga clubs qualified during that period, and the 2026/27 final is scheduled for Atlético de Madrid's Estadio Metropolitano in Madrid.",
+        "generated_answer": "Nine different Bundesliga clubs qualified for the UCL from 1996/97 to 2004/05. The 2026/27 final will be held at Madrid’s Estadio Metropolitano.",
+        "expected_route": "both",
+        "predicted_route": "both",
+        "document_retrieval_executed": true,
+        "router_evaluation": 1,
+        "answer_evaluation": {
+          "correctness": 5,
+          "relevance": 5,
+          "groundedness": 5,
+          "overall": 5,
+          "reason": "The answer correctly gives nine Bundesliga clubs and identifies the Estadio Metropolitano in Madrid as the 2026/27 final venue. Both claims are supported by the provided contexts."
+        },
+        "retrieval_evaluation": {
+          "relevance": 4,
+          "completeness": 2
+        }
+      }
+    ],
+    "retrieval_evaluation_missing": [],
+    "retrieval_evaluation_inconsistent": []
+  },
+  "results": [
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 0,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:0",
+      "question": "What is 17 × 6?",
+      "expected_answer": "102",
+      "generated_answer": "17 × 6 = 102.",
+      "expected_route": "none",
+      "predicted_route": "none",
+      "document_retrieval_executed": false,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": null,
+        "overall": 5,
+        "reason": "The answer correctly and directly gives 17 × 6 = 102."
+      },
+      "retrieval_evaluation": null
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 1,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:1",
+      "question": "Explain what a Python dictionary is.",
+      "expected_answer": "A mutable key-value data structure in Python.",
+      "generated_answer": "A **Python dictionary** is a collection that stores **key–value pairs**. You use a key to look up its associated value.\n\n```python\nperson = {\"name\": \"Maya\", \"age\": 30}\n\nprint(person[\"name\"])  # Maya\n```\n\nDictionaries are mutable, so you can add or change entries:\n\n```python\nperson[\"city\"] = \"Paris\"\nperson[\"age\"] = 31\n```\n\nEach key must be unique and hashable; values can be of many types.",
+      "expected_route": "none",
+      "predicted_route": "none",
+      "document_retrieval_executed": false,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": null,
+        "overall": 5,
+        "reason": "It accurately explains that dictionaries store key–value pairs and are mutable, directly answering the question."
+      },
+      "retrieval_evaluation": null
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 2,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:2",
+      "question": "What does HTTP status code 404 mean?",
+      "expected_answer": "The requested resource was not found.",
+      "generated_answer": "HTTP status code **404 Not Found** means the server couldn’t find the requested resource. The URL may be incorrect, or the resource may have been moved or deleted.",
+      "expected_route": "none",
+      "predicted_route": "none",
+      "document_retrieval_executed": false,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": null,
+        "overall": 5,
+        "reason": "The answer correctly and directly states that 404 means the requested resource was not found. The additional examples are relevant."
+      },
+      "retrieval_evaluation": null
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 3,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:3",
+      "question": "Write a SQL query that selects all rows from a users table.",
+      "expected_answer": "SELECT * FROM users;",
+      "generated_answer": "```sql\nSELECT *\nFROM users;\n```",
+      "expected_route": "none",
+      "predicted_route": "none",
+      "document_retrieval_executed": false,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": null,
+        "overall": 5,
+        "reason": "The query correctly selects all columns and rows from the users table, directly matching the expected answer."
+      },
+      "retrieval_evaluation": null
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 4,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:4",
+      "question": "What is the difference between a process and a thread?",
+      "expected_answer": "A process has its own address space, while threads within a process share that address space and resources.",
+      "generated_answer": "A **process** is a running program with its own memory space and operating-system resources. Processes are generally isolated from one another.\n\nA **thread** is a path of execution within a process. Threads in the same process share its memory and resources, but each has its own stack and execution state.\n\n**In short:** a process is a container for resources; a thread is a unit of work running inside it. Threads can communicate more easily through shared memory, but bugs in one thread can affect the whole process.",
+      "expected_route": "none",
+      "predicted_route": "none",
+      "document_retrieval_executed": false,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": null,
+        "overall": 5,
+        "reason": "The answer clearly explains that processes have their own memory space while threads in a process share memory and resources, directly matching the expected distinction."
+      },
+      "retrieval_evaluation": null
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 5,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:5",
+      "question": "What is the capital of Japan?",
+      "expected_answer": "Tokyo.",
+      "generated_answer": "Tokyo.",
+      "expected_route": "none",
+      "predicted_route": "none",
+      "document_retrieval_executed": false,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": null,
+        "overall": 5,
+        "reason": "The generated answer correctly and directly identifies Tokyo as the capital of Japan."
+      },
+      "retrieval_evaluation": null
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 6,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:6",
+      "question": "How do you reverse a string in Python?",
+      "expected_answer": "Use slicing: s[::-1].",
+      "generated_answer": "You can reverse a string with Python’s slice syntax:\n\n```python\ntext = \"hello\"\nreversed_text = text[::-1]\nprint(reversed_text)  # \"olleh\"\n```\n\nThe `[::-1]` slice steps through the string backward.",
+      "expected_route": "none",
+      "predicted_route": "none",
+      "document_retrieval_executed": false,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": null,
+        "overall": 5,
+        "reason": "The answer correctly and directly shows that a Python string can be reversed using `[::-1]`, matching the expected answer."
+      },
+      "retrieval_evaluation": null
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 7,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:7",
+      "question": "What is 18% of 250?",
+      "expected_answer": "45",
+      "generated_answer": "18% of 250 is **45**.",
+      "expected_route": "none",
+      "predicted_route": "none",
+      "document_retrieval_executed": false,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": null,
+        "overall": 5,
+        "reason": "The answer correctly states that 18% of 250 is 45 and directly addresses the question."
+      },
+      "retrieval_evaluation": null
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 8,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:8",
+      "question": "By what percentage did Bundesliga revenue excluding transfers increase from 1998/99 to 2004/05?",
+      "expected_answer": "114%.",
+      "generated_answer": "Bundesliga revenue excluding transfers increased by **114%**, from €577 million in 1998/99 to €1,237 million in 2004/05.",
+      "expected_route": "rag",
+      "predicted_route": "rag",
+      "document_retrieval_executed": true,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": 5,
+        "overall": 5,
+        "reason": "The answer gives the expected 114% increase and the cited endpoints (€577 million and €1,237 million) are supported by the retrieved context."
+      },
+      "retrieval_evaluation": {
+        "relevance": 5,
+        "completeness": 5
+      }
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 9,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:9",
+      "question": "Which season had the maximum Bundesliga transfer expenditure in the study, and what was the figure?",
+      "expected_answer": "2002/03, at €192.816 million.",
+      "generated_answer": "The maximum Bundesliga transfer expenditure was in the 2002/03 season, at €192.816 million.",
+      "expected_route": "rag",
+      "predicted_route": "rag",
+      "document_retrieval_executed": true,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": 5,
+        "overall": 5,
+        "reason": "The answer correctly identifies 2002/03 and €192.816 million, matching the expected answer and the transfer-expenditure figure in Table 2."
+      },
+      "retrieval_evaluation": {
+        "relevance": 5,
+        "completeness": 5
+      }
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 10,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:10",
+      "question": "What was the Bundesliga's net transfer-activity result for 2002/03?",
+      "expected_answer": "−€162.918 million.",
+      "generated_answer": "The Bundesliga’s net transfer-activity result for 2002/03 was **−€162.918 million**.",
+      "expected_route": "rag",
+      "predicted_route": "rag",
+      "document_retrieval_executed": true,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": 5,
+        "overall": 5,
+        "reason": "The answer directly gives the expected 2002/03 result, and the retrieved table lists the net final result as −€162.918 million."
+      },
+      "retrieval_evaluation": {
+        "relevance": 5,
+        "completeness": 5
+      }
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 11,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:11",
+      "question": "How many revenue streams did the DFL distinguish when transfers were included?",
+      "expected_answer": "Six categories: match day, advertising/sponsoring, TV, merchandising, transfers, and other.",
+      "generated_answer": "The DFL distinguished six revenue streams when transfers were included.",
+      "expected_route": "rag",
+      "predicted_route": "rag",
+      "document_retrieval_executed": true,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": 5,
+        "overall": 5,
+        "reason": "The answer gives the correct count of six, directly addresses the question, and is supported by the context stating the six revenue categories."
+      },
+      "retrieval_evaluation": {
+        "relevance": 5,
+        "completeness": 5
+      }
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 12,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:12",
+      "question": "How many distinct Bundesliga clubs reached the UCL between 1996/97 and 2004/05?",
+      "expected_answer": "Nine different clubs.",
+      "generated_answer": "Nine distinct Bundesliga clubs reached the UCL between 1996/97 and 2004/05.",
+      "expected_route": "rag",
+      "predicted_route": "rag",
+      "document_retrieval_executed": true,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": 5,
+        "overall": 5,
+        "reason": "The answer correctly states that nine distinct Bundesliga clubs qualified for the UCL in the period, matching the retrieved context, and directly answers the question."
+      },
+      "retrieval_evaluation": {
+        "relevance": 5,
+        "completeness": 5
+      }
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 13,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:13",
+      "question": "Across 1996/97 through 2004/05, how often did Bayern Munich appear in the UCL?",
+      "expected_answer": "Eight times out of a possible nine.",
+      "generated_answer": "Bayern Munich appeared in the UCL eight times.",
+      "expected_route": "rag",
+      "predicted_route": "rag",
+      "document_retrieval_executed": true,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": 5,
+        "overall": 5,
+        "reason": "The answer correctly states that Bayern Munich appeared eight times, directly answering the question. The retrieved context explicitly supports this figure."
+      },
+      "retrieval_evaluation": {
+        "relevance": 5,
+        "completeness": 5
+      }
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 14,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:14",
+      "question": "How many UCL qualifications did Bayer Leverkusen have in the 1996/97–2004/05 period?",
+      "expected_answer": "Six times.",
+      "generated_answer": "Bayer Leverkusen qualified for the UCL six times during 1996/97–2004/05.",
+      "expected_route": "rag",
+      "predicted_route": "rag",
+      "document_retrieval_executed": true,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": 5,
+        "overall": 5,
+        "reason": "The answer correctly states that Bayer Leverkusen qualified six times, directly answering the question. The retrieved context explicitly confirms this."
+      },
+      "retrieval_evaluation": {
+        "relevance": 5,
+        "completeness": 5
+      }
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 15,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:15",
+      "question": "How often did Borussia Dortmund qualify for the UCL over that period?",
+      "expected_answer": "Five times.",
+      "generated_answer": "Borussia Dortmund qualified for the UCL five times from 1996/97 to 2004/05.",
+      "expected_route": "rag",
+      "predicted_route": "rag",
+      "document_retrieval_executed": true,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": 5,
+        "overall": 5,
+        "reason": "The answer correctly states that Dortmund qualified five times over the specified 1996/97–2004/05 period, directly matching the expected answer and retrieved context."
+      },
+      "retrieval_evaluation": {
+        "relevance": 5,
+        "completeness": 5
+      }
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 16,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:16",
+      "question": "Which German clubs were runners-up in the UCL finals discussed, and who beat them?",
+      "expected_answer": "Bayern Munich lost to Manchester United in 1998/99, and Bayer Leverkusen lost to Real Madrid in 2001/02.",
+      "generated_answer": "Bayern Munich were runners-up to Manchester United in 1998/99, and Bayer Leverkusen were runners-up to Real Madrid in 2001/02.",
+      "expected_route": "rag",
+      "predicted_route": "rag",
+      "document_retrieval_executed": true,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": 5,
+        "overall": 5,
+        "reason": "The answer correctly identifies both German runners-up and their opponents in the stated seasons, and the retrieved context explicitly supports these claims."
+      },
+      "retrieval_evaluation": {
+        "relevance": 5,
+        "completeness": 5
+      }
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 17,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:17",
+      "question": "What were the two Gini coefficients reported for UCL-qualified clubs versus all Bundesliga clubs?",
+      "expected_answer": "0.529 among UCL-qualified teams and 0.764 among all 18 Bundesliga teams.",
+      "generated_answer": "The Gini coefficient was **0.529** among UCL-qualified clubs and **0.764** among all 18 Bundesliga clubs.",
+      "expected_route": "rag",
+      "predicted_route": "rag",
+      "document_retrieval_executed": true,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": 5,
+        "overall": 5,
+        "reason": "The answer gives both coefficients exactly as stated in the evidence and directly answers the question."
+      },
+      "retrieval_evaluation": {
+        "relevance": 5,
+        "completeness": 5
+      }
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 18,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:18",
+      "question": "In 2004/05, how did the average budget shares of UCL clubs compare with clubs finishing fourth through ninth?",
+      "expected_answer": "UCL clubs averaged 7.1%, while clubs finishing fourth through ninth averaged 6.7%.",
+      "generated_answer": "In 2004/05, UCL clubs averaged 7.1% of total Bundesliga club budgets, compared with 6.7% for clubs finishing fourth through ninth—a difference of 0.4 percentage points.",
+      "expected_route": "rag",
+      "predicted_route": "rag",
+      "document_retrieval_executed": true,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": 5,
+        "overall": 5,
+        "reason": "The answer gives both averages stated in the evidence and correctly calculates their 0.4 percentage-point difference."
+      },
+      "retrieval_evaluation": {
+        "relevance": 5,
+        "completeness": 5
+      }
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 19,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:19",
+      "question": "What was Bundesliga revenue excluding transfers in 2004/05?",
+      "expected_answer": "€1,236.5 million",
+      "generated_answer": "Bundesliga revenue excluding transfers in 2004/05 was €1,236.5 million.",
+      "expected_route": "rag",
+      "predicted_route": "rag",
+      "document_retrieval_executed": true,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": 5,
+        "overall": 5,
+        "reason": "The answer gives €1,236.5 million, matching the expected value and the retrieved table’s 2004/05 total revenue excluding transfers."
+      },
+      "retrieval_evaluation": {
+        "relevance": 5,
+        "completeness": 5
+      }
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 20,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:20",
+      "question": "How much TV revenue did the Bundesliga generate in 2004/05?",
+      "expected_answer": "€321.7 million.",
+      "generated_answer": "The Bundesliga generated **€321.7 million** in TV revenue in 2004/05.",
+      "expected_route": "rag",
+      "predicted_route": "rag",
+      "document_retrieval_executed": true,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": 5,
+        "overall": 5,
+        "reason": "The answer gives the expected €321.7 million figure, directly addresses the question, and is explicitly supported by the retrieved table for 2004/05."
+      },
+      "retrieval_evaluation": {
+        "relevance": 5,
+        "completeness": 5
+      }
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 21,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:21",
+      "question": "When was the highest TV-revenue share recorded, and how large was it?",
+      "expected_answer": "2000/01, at 45%.",
+      "generated_answer": "The highest TV-revenue share was recorded in the 2000/01 season, at 45%.",
+      "expected_route": "rag",
+      "predicted_route": "rag",
+      "document_retrieval_executed": true,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": 5,
+        "overall": 5,
+        "reason": "The answer directly and accurately states that the TV-revenue share peaked in 2000/01 at 45%, as explicitly supported by the retrieved context."
+      },
+      "retrieval_evaluation": {
+        "relevance": 5,
+        "completeness": 5
+      }
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 22,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:22",
+      "question": "What was the percentage growth in advertising and sponsorship revenue across the seven seasons?",
+      "expected_answer": "167%.",
+      "generated_answer": "Advertising and sponsorship revenue grew by **167%** across the seven seasons.",
+      "expected_route": "rag",
+      "predicted_route": "rag",
+      "document_retrieval_executed": true,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": 5,
+        "overall": 5,
+        "reason": "The answer gives the expected 167% growth and directly answers the question; the retrieved context explicitly supports this figure."
+      },
+      "retrieval_evaluation": {
+        "relevance": 5,
+        "completeness": 5
+      }
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 23,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:23",
+      "question": "How much transfer spending per club did the paper report on average?",
+      "expected_answer": "€7.8 million per club.",
+      "generated_answer": "The paper reported average transfer expenditure of €7.8 million per club.",
+      "expected_route": "rag",
+      "predicted_route": "rag",
+      "document_retrieval_executed": true,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": 5,
+        "overall": 5,
+        "reason": "The answer directly states the reported average of €7.8 million per club, which matches the expected answer and is explicitly supported by the retrieved context."
+      },
+      "retrieval_evaluation": {
+        "relevance": 5,
+        "completeness": 5
+      }
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 24,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:24",
+      "question": "Besides the main revenue streams, what examples fall under the 'other' category?",
+      "expected_answer": "Among other items, revenue from subsidiary companies, youth and amateur levels, and donations.",
+      "generated_answer": "The “other” category includes revenue from subsidiary companies, youth and amateur levels, and donations.",
+      "expected_route": "rag",
+      "predicted_route": "rag",
+      "document_retrieval_executed": true,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": 5,
+        "overall": 5,
+        "reason": "The answer directly names all three examples in the expected answer, and each is explicitly supported by the retrieved context."
+      },
+      "retrieval_evaluation": {
+        "relevance": 5,
+        "completeness": 5
+      }
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 25,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:25",
+      "question": "According to the paper, what was Bundesliga revenue excluding transfers in 1998/99?",
+      "expected_answer": "€576.8 million",
+      "generated_answer": "Bundesliga revenue excluding transfers was **€576.8 million** in 1998/99.",
+      "expected_route": "rag",
+      "predicted_route": "rag",
+      "document_retrieval_executed": true,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": 5,
+        "overall": 5,
+        "reason": "The answer gives the expected €576.8 million figure for 1998/99 and is directly supported by the table in the retrieved context."
+      },
+      "retrieval_evaluation": {
+        "relevance": 5,
+        "completeness": 5
+      }
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 26,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:26",
+      "question": "Who won the 2025/26 UEFA Champions League?",
+      "expected_answer": "Paris Saint-Germain won the 2025/26 UEFA Champions League.",
+      "generated_answer": "Paris Saint-Germain won the 2025/26 UEFA Champions League, defeating Arsenal 4–3 on penalties after a 1–1 draw.",
+      "expected_route": "web",
+      "predicted_route": "web",
+      "document_retrieval_executed": false,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": 5,
+        "overall": 5,
+        "reason": "The answer correctly identifies Paris Saint-Germain as the winner and accurately states the 1–1 draw and 4–3 penalty result, all supported by the web context."
+      },
+      "retrieval_evaluation": null
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 27,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:27",
+      "question": "What was the score between PSG and Arsenal before the penalties in the 2025/26 Champions League final?",
+      "expected_answer": "Paris Saint-Germain and Arsenal drew 1–1 before the penalty shootout; PSG won 4–3 on penalties.",
+      "generated_answer": "The score was 1–1 after extra time, before the penalty shootout.",
+      "expected_route": "web",
+      "predicted_route": "web",
+      "document_retrieval_executed": false,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": 5,
+        "overall": 5,
+        "reason": "The answer correctly states the match was 1–1 before the shootout, and the web context confirms it remained level after extra time."
+      },
+      "retrieval_evaluation": null
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 28,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:28",
+      "question": "Which stadium hosted the 2025/26 Champions League final?",
+      "expected_answer": "At the Puskás Aréna in Budapest, Hungary.",
+      "generated_answer": "The 2025/26 Champions League final was held at the Puskás Aréna in Budapest.",
+      "expected_route": "web",
+      "predicted_route": "web",
+      "document_retrieval_executed": false,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": 5,
+        "overall": 5,
+        "reason": "The answer correctly identifies Puskás Aréna in Budapest, matching the expected answer and the web context."
+      },
+      "retrieval_evaluation": null
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 29,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:29",
+      "question": "When was the 2025/26 Champions League final scheduled to kick off?",
+      "expected_answer": "18:00 CEST on 30 May 2026.",
+      "generated_answer": "The 2025/26 Champions League final was scheduled to kick off at **18:00 CEST** on Saturday, 30 May 2026.",
+      "expected_route": "web",
+      "predicted_route": "web",
+      "document_retrieval_executed": false,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": 5,
+        "overall": 5,
+        "reason": "The answer gives the scheduled 18:00 CEST kick-off and date, matching the expected answer. The web context supports both details."
+      },
+      "retrieval_evaluation": null
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 30,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:30",
+      "question": "Who finished as the leading scorer in the 2025/26 UEFA Champions League, and how many goals did he score?",
+      "expected_answer": "Kylian Mbappé, with 15 goals.",
+      "generated_answer": "Kylian Mbappé finished as the leading scorer, with 15 goals.",
+      "expected_route": "web",
+      "predicted_route": "web",
+      "document_retrieval_executed": false,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": 5,
+        "overall": 5,
+        "reason": "The answer correctly identifies Kylian Mbappé as the leading scorer with 15 goals, directly matching the expected answer and the web evidence."
+      },
+      "retrieval_evaluation": null
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 31,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:31",
+      "question": "Which three players shared the most appearances in the 2025/26 UEFA Champions League?",
+      "expected_answer": "Willian Pacho, Désiré Doué, and Nuno Mendes were tied at 17 appearances.",
+      "generated_answer": "I could not find relevant information from web search.",
+      "expected_route": "web",
+      "predicted_route": "web",
+      "document_retrieval_executed": false,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 0,
+        "relevance": 1,
+        "groundedness": 4,
+        "overall": 1,
+        "reason": "The answer does not identify the three players or their shared total of 17 appearances. The provided search results do not contain that information, so the statement that relevant information was not found is broadly consistent with the context."
+      },
+      "retrieval_evaluation": null
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 32,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:32",
+      "question": "Which team did PSG beat in the 2025/26 Champions League final?",
+      "expected_answer": "Arsenal.",
+      "generated_answer": "PSG beat Arsenal in the 2025/26 Champions League final.",
+      "expected_route": "web",
+      "predicted_route": "web",
+      "document_retrieval_executed": false,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": 5,
+        "overall": 5,
+        "reason": "The answer directly identifies Arsenal, matching the expected answer and the web context, which states PSG defeated Arsenal in the 2025/26 final."
+      },
+      "retrieval_evaluation": null
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 33,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:33",
+      "question": "Where is the 2026/27 UEFA Champions League final scheduled to be played?",
+      "expected_answer": "At Atlético de Madrid's Estadio Metropolitano in Madrid, Spain.",
+      "generated_answer": "The 2026/27 UEFA Champions League final is scheduled to be played at Estadio Metropolitano in Madrid.",
+      "expected_route": "web",
+      "predicted_route": "web",
+      "document_retrieval_executed": false,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": 5,
+        "overall": 5,
+        "reason": "Correctly identifies Estadio Metropolitano in Madrid, and this location is supported by the web context."
+      },
+      "retrieval_evaluation": null
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 34,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:34",
+      "question": "What date is the 2026/27 UEFA Champions League final scheduled for?",
+      "expected_answer": "Saturday, 5 June 2027.",
+      "generated_answer": "The 2026/27 UEFA Champions League final is scheduled for **Saturday, 5 June 2027**. Dates are subject to change.",
+      "expected_route": "web",
+      "predicted_route": "web",
+      "document_retrieval_executed": false,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": 5,
+        "overall": 5,
+        "reason": "The answer gives the scheduled date, Saturday, 5 June 2027, and the caveat that dates may change is supported by the web context."
+      },
+      "retrieval_evaluation": null
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 35,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:35",
+      "question": "According to the paper, how much UCL revenue did Bayern Munich receive from 1998/99 to 2004/05, and who won the 2025/26 Champions League?",
+      "expected_answer": "Bayern Munich received €172.929 million in UCL revenue over 1998/99–2004/05, and Paris Saint-Germain won the 2025/26 UEFA Champions League.",
+      "generated_answer": "According to the paper, Bayern Munich received **€172.929 million** in UCL revenue from 1998/99 to 2004/05 (about **€173 million**). The web results say **Paris Saint-Germain** won the 2025/26 Champions League.",
+      "expected_route": "both",
+      "predicted_route": "both",
+      "document_retrieval_executed": true,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": 5,
+        "overall": 5,
+        "reason": "The answer gives the exact €172.929 million total shown in the paper and correctly identifies Paris Saint-Germain as the 2025/26 Champions League winner, supported by the web results."
+      },
+      "retrieval_evaluation": {
+        "relevance": 5,
+        "completeness": 3
+      }
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 36,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:36",
+      "question": "What percentage of Bundesliga revenue excluding transfers came from UCL revenue, and where was the 2025/26 final played?",
+      "expected_answer": "UCL revenue accounted for 6.4%, and the 2025/26 final was played at the Puskás Aréna in Budapest, Hungary.",
+      "generated_answer": "The report says UCL revenue amounted to **6.4%** of the Bundesliga’s total revenue excluding transfers. The 2025/26 Champions League final was scheduled to be played at **Puskás Aréna in Budapest**.",
+      "expected_route": "both",
+      "predicted_route": "both",
+      "document_retrieval_executed": true,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": 5,
+        "overall": 5,
+        "reason": "Both details match the expected answer and are supported by the provided contexts: UCL revenue was 6.4%, and the final is at Puskás Aréna in Budapest."
+      },
+      "retrieval_evaluation": {
+        "relevance": 4,
+        "completeness": 2
+      }
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 37,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:37",
+      "question": "Which club won the UCL in 2000/01 according to the paper, and which club won the 2025/26 final?",
+      "expected_answer": "Bayern Munich won the UCL in 2000/01, while Paris Saint-Germain won the 2025/26 Champions League.",
+      "generated_answer": "According to the paper, **Bayern Munich** won the UCL in 2000/01. The web results report that **Paris Saint-Germain** won the 2025/26 final.",
+      "expected_route": "both",
+      "predicted_route": "both",
+      "document_retrieval_executed": true,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": 5,
+        "overall": 5,
+        "reason": "The answer correctly identifies Bayern Munich as the 2000/01 winner and PSG as the 2025/26 final winner. Both claims are supported by the provided document and web contexts, respectively."
+      },
+      "retrieval_evaluation": {
+        "relevance": 4,
+        "completeness": 2
+      }
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 38,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:38",
+      "question": "How much TV revenue did the paper report for 2004/05, and what was the score in the 2025/26 final before penalties?",
+      "expected_answer": "Bundesliga TV revenue was €321.7 million in 2004/05, and PSG and Arsenal drew 1–1 before PSG won 4–3 on penalties.",
+      "generated_answer": "The paper reports **€321.7 million** in TV revenue for 2004/05. The 2025/26 Champions League final was **1–1 before penalties**.",
+      "expected_route": "both",
+      "predicted_route": "both",
+      "document_retrieval_executed": true,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 4,
+        "relevance": 5,
+        "groundedness": 5,
+        "overall": 4,
+        "reason": "It correctly gives the €321.7 million TV revenue and the 1–1 score before penalties. It omits that PSG beat Arsenal 4–3 in the shootout, which is included in the expected answer, but the requested pre-penalty score is answered."
+      },
+      "retrieval_evaluation": {
+        "relevance": 4,
+        "completeness": 2
+      }
+    },
+    {
+      "evaluation_run_id": "133c5b7a-99dc-4b09-8a35-7aad0b790dea",
+      "case_index": 39,
+      "checkpoint_thread_id": "eval:133c5b7a-99dc-4b09-8a35-7aad0b790dea:39",
+      "question": "How many Bundesliga clubs qualified for the UCL from 1996/97 to 2004/05, and where will the 2026/27 final be held?",
+      "expected_answer": "Nine different Bundesliga clubs qualified during that period, and the 2026/27 final is scheduled for Atlético de Madrid's Estadio Metropolitano in Madrid.",
+      "generated_answer": "Nine different Bundesliga clubs qualified for the UCL from 1996/97 to 2004/05. The 2026/27 final will be held at Madrid’s Estadio Metropolitano.",
+      "expected_route": "both",
+      "predicted_route": "both",
+      "document_retrieval_executed": true,
+      "router_evaluation": 1,
+      "answer_evaluation": {
+        "correctness": 5,
+        "relevance": 5,
+        "groundedness": 5,
+        "overall": 5,
+        "reason": "The answer correctly gives nine Bundesliga clubs and identifies the Estadio Metropolitano in Madrid as the 2026/27 final venue. Both claims are supported by the provided contexts."
+      },
+      "retrieval_evaluation": {
+        "relevance": 4,
+        "completeness": 2
+      }
+    }
+  ]
+}

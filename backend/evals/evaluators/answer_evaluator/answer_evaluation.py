@@ -1,6 +1,6 @@
 from .prompt import get_answer_eval_prompt
 from .schema import AnswerEvalSchema
-from app.ai.llm import llm
+from ..llm import evaluator_llm as llm
 
 async def answer_evaluation(
     question,

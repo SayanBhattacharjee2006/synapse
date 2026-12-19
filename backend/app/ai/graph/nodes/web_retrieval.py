@@ -1,7 +1,7 @@
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.ai.graph.state import GraphState
-from app.ai.llm import llm
+from app.ai.llm import structured_llm
 from app.ai.prompts.chat import get_document_aware_web_query_optimizer_prompt
 from app.ai.schema import DocumentAwareWebQuerySchema
 from app.core.logging import logger
@@ -42,7 +42,7 @@ async def document_aware_web_query_optimizer_node(state: GraphState) -> dict:
             optimized_web_query=optimized_web_query,
             document_summaries=document_summaries,
         )
-        response = await llm.with_structured_output(
+        response = await structured_llm.with_structured_output(
             DocumentAwareWebQuerySchema
         ).ainvoke([SystemMessage(content=prompt)])
         document_aware_web_query = (response.web_query or "").strip()

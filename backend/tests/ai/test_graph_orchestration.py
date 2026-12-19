@@ -260,7 +260,7 @@ async def test_document_aware_web_query_optimizer_node_with_summaries():
     mock_llm = MagicMock()
     mock_llm.with_structured_output.return_value = mock_structured_llm
 
-    with patch("app.ai.graph.nodes.web_retrieval.llm", mock_llm):
+    with patch("app.ai.graph.nodes.web_retrieval.structured_llm", mock_llm):
         result = await document_aware_web_query_optimizer_node(state)
         assert (
             result["document_aware_web_query"]
