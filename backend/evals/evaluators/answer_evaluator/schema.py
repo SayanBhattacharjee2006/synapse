@@ -17,10 +17,13 @@ class AnswerEvalSchema(BaseModel):
     )
 
     groundedness: int | None = Field(
-        default=None,
+        ...,
         ge=0,
         le=5,
-        description="How well the answer is supported by the provided context. None when grounding is not applicable.",
+        description=(
+            "How well the answer is supported by the provided context. "
+            "Must be null when grounding is not applicable."
+        ),
     )
 
     overall: int = Field(

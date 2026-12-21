@@ -1,6 +1,8 @@
-from pydantic import BaseModel, Field
-from app.ai.schema import RouterType
+from typing import Any
 
+from pydantic import BaseModel, Field
+
+from app.ai.schema import RouterType
 
 
 class EvaluationResult(BaseModel):
@@ -23,4 +25,8 @@ class EvaluationResult(BaseModel):
     document_retrieval_executed: bool = Field(
         default=False,
         description="Indicates whether document retrieval was executed.",
+    )
+    graph_execution: dict[str, Any] | None = Field(
+        default=None,
+        description="Captured graph node execution trace and validation result.",
     )

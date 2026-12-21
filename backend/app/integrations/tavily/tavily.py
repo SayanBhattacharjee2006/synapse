@@ -5,7 +5,7 @@ from app.core.config import settings
 tavily_client = AsyncTavilyClient(api_key=settings.TAVILY_API_KEY)
 
 
-async def search_tavily(query: str) -> str:
+async def search_tavily(query: str):
     response = await tavily_client.search(query, max_results=5, language="en")
     return response
 
