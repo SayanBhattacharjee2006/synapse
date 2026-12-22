@@ -45,6 +45,8 @@ class Settings(BaseSettings):
 
     SUMMARY_CHUNK_GROUPING_THRESHOLD:int
     INTERMEDIATE_SUMMARY_THRESOLD:int
+    MAX_SUMMARY_REDUCTION_ROUNDS: int = 15
+    MAX_REDUCER_INPUT_TOKENS: int = 12000
 
     SENTRY_DSN: str | None = None
     SENTRY_ENVIRONMENT: str = "development"
