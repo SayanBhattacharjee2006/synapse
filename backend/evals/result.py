@@ -66,6 +66,12 @@ def calculate_router_metrics(confusion_matrix, routes, total_tests):
     }
 
 
+def _get_eval_field(eval_obj, field: str):
+    if isinstance(eval_obj, dict):
+        return eval_obj.get(field)
+    return getattr(eval_obj, field, None)
+
+
 def _aggregate_graph_execution(results: list[dict]) -> tuple[dict, list[dict]]:
     routes = ["none", "rag", "web", "both", "unknown"]
 
@@ -87,6 +93,7 @@ def _aggregate_graph_execution(results: list[dict]) -> tuple[dict, list[dict]]:
     by_route_stats = {
         route: {
             "total_executions": 0,
+            "completed_executions": 0,
             "valid_executions": 0,
             "invalid_executions": 0,
             "aborted_executions": 0,
@@ -102,8 +109,10 @@ def _aggregate_graph_execution(results: list[dict]) -> tuple[dict, list[dict]]:
             continue
 
         total_evaluated += 1
-        is_aborted = bool(graph_exec.get("aborted", False))
-        is_valid = bool(graph_exec.get("execution_valid", False)) and not is_aborted
+        is_aborted = (graph_exec.get("status") == "aborted") or bool(
+            graph_exec.get("aborted", False)
+        )
+        is_valid = (not is_aborted) and bool(graph_exec.get("execution_valid", False))
 
         route_key = str(graph_exec.get("route") or "unknown").strip().lower()
         if route_key not in by_route_stats:
@@ -117,14 +126,14 @@ def _aggregate_graph_execution(results: list[dict]) -> tuple[dict, list[dict]]:
             route_stat["aborted_executions"] += 1
         else:
             completed_executions += 1
-
-        if is_valid:
-            valid_executions += 1
-            route_stat["valid_executions"] += 1
-        else:
-            invalid_executions += 1
-            route_stat["invalid_executions"] += 1
-            graph_execution_failures.append(result)
+            route_stat["completed_executions"] += 1
+            if is_valid:
+                valid_executions += 1
+                route_stat["valid_executions"] += 1
+            else:
+                invalid_executions += 1
+                route_stat["invalid_executions"] += 1
+                graph_execution_failures.append(result)
 
         missing_nodes = graph_exec.get("missing_nodes") or []
         unexpected_nodes = graph_exec.get("unexpected_nodes") or []
@@ -211,7 +220,10 @@ def result_aggregator(results):
             "tests": 0,
             "completed_tests": 0,
             "aborted_tests": 0,
+            "failed_evaluations": 0,
+            "router_count": 0,
             "correct_router": 0,
+            "answer_count": 0,
             "correctness": 0,
             "relevance": 0,
             "overall": 0,
@@ -249,6 +261,7 @@ def result_aggregator(results):
     retrieval_evaluation_missing = []
     retrieval_evaluation_inconsistent = []
     aborted_cases = []
+    evaluation_failures = []
 
     # Process results
 
@@ -262,74 +275,96 @@ def result_aggregator(results):
         route_stat["tests"] += 1
 
         graph_exec = result.get("graph_execution")
-        is_aborted = bool(result.get("aborted", False)) or (
-            isinstance(graph_exec, dict) and bool(graph_exec.get("aborted", False))
+        has_graph_exec = isinstance(graph_exec, dict)
+        is_aborted = has_graph_exec and (
+            graph_exec.get("status") == "aborted"
+            or bool(graph_exec.get("aborted", False))
         )
+        eval_failed = result.get("evaluation_status") == "failed"
+
         if is_aborted:
             route_stat["aborted_tests"] += 1
             aborted_cases.append(result)
-            continue
-
-        route_stat["completed_tests"] += 1
-
-        predicted_route = str(result["predicted_route"]).strip().lower()
-        if predicted_route not in routes:
-            raise ValueError(f"Invalid predicted route: {predicted_route}")
-
-        # Router evaluation
-
-        evaluated_router_count += 1
-        router_confusion_matrix[expected_route][predicted_route] += 1
-
-        router_correct = expected_route == predicted_route
-
-        if router_correct:
-            correct_router_count += 1
-            route_stat["correct_router"] += 1
         else:
-            router_failures.append(result)
+            route_stat["completed_tests"] += 1
+
+        if eval_failed:
+            route_stat["failed_evaluations"] += 1
+            evaluation_failures.append(result)
+
+        # Router evaluation (independent of downstream graph abort or answer failure)
+
+        router_eval = result.get("router_evaluation")
+        raw_predicted_route = result.get("predicted_route")
+        predicted_route = (
+            str(raw_predicted_route).strip().lower()
+            if raw_predicted_route is not None
+            else None
+        )
+
+        if router_eval is not None and predicted_route is not None:
+            if predicted_route not in routes:
+                raise ValueError(f"Invalid predicted route: {predicted_route}")
+
+            evaluated_router_count += 1
+            router_confusion_matrix[expected_route][predicted_route] += 1
+            route_stat["router_count"] += 1
+
+            router_correct = expected_route == predicted_route
+
+            if router_correct:
+                correct_router_count += 1
+                route_stat["correct_router"] += 1
+            else:
+                router_failures.append(result)
 
         # Answer evaluation
 
         answer_eval = result.get("answer_evaluation")
         if answer_eval is not None:
-            evaluated_answer_count += 1
-            total_correctness += answer_eval.correctness
-            total_relevance += answer_eval.relevance
-            total_overall += answer_eval.overall
+            correctness = _get_eval_field(answer_eval, "correctness")
+            relevance = _get_eval_field(answer_eval, "relevance")
+            groundedness = _get_eval_field(answer_eval, "groundedness")
+            overall = _get_eval_field(answer_eval, "overall")
 
-            route_stat["correctness"] += answer_eval.correctness
-            route_stat["relevance"] += answer_eval.relevance
-            route_stat["overall"] += answer_eval.overall
+            evaluated_answer_count += 1
+            total_correctness += correctness
+            total_relevance += relevance
+            total_overall += overall
+
+            route_stat["answer_count"] += 1
+            route_stat["correctness"] += correctness
+            route_stat["relevance"] += relevance
+            route_stat["overall"] += overall
 
             # Groundedness
 
-            if answer_eval.groundedness is not None:
-                total_groundedness += answer_eval.groundedness
+            if groundedness is not None:
+                total_groundedness += groundedness
                 groundedness_count += 1
 
-                route_stat["groundedness"] += answer_eval.groundedness
+                route_stat["groundedness"] += groundedness
                 route_stat["groundedness_count"] += 1
 
             # Answer failures
 
-            if answer_eval.correctness < 3 or answer_eval.overall < 3:
+            if correctness < 3 or overall < 3:
                 answer_failures.append(result)
 
-            if (
-                answer_eval.groundedness is not None
-                and answer_eval.groundedness < 3
-            ):
+            if groundedness is not None and groundedness < 3:
                 low_groundedness.append(result)
 
-            if answer_eval.relevance < 3:
+            if relevance < 3:
                 low_relevance.append(result)
 
         # Retrieval evaluation
 
-        retrieval_executed = result["document_retrieval_executed"]
+        retrieval_executed = bool(result.get("document_retrieval_executed", False))
 
         retrieval_eval = result.get("retrieval_evaluation")
+        retrieval_failed = has_graph_exec and (
+            "retreiver" in (graph_exec.get("failed_nodes") or [])
+        )
 
         if retrieval_executed:
             retrieval_tracking["executed"] += 1
@@ -343,21 +378,30 @@ def result_aggregator(results):
                 retrieval_evaluation_inconsistent.append(result)
 
             else:
-                total_retrieval_relevance += retrieval_eval.relevance
-                total_retrieval_completeness += retrieval_eval.completeness
+                ret_relevance = _get_eval_field(retrieval_eval, "relevance")
+                ret_completeness = _get_eval_field(retrieval_eval, "completeness")
+
+                total_retrieval_relevance += ret_relevance
+                total_retrieval_completeness += ret_completeness
                 retrieval_count += 1
 
-                route_stat["retrieval_relevance"] += retrieval_eval.relevance
-                route_stat["retrieval_completeness"] += retrieval_eval.completeness
+                route_stat["retrieval_relevance"] += ret_relevance
+                route_stat["retrieval_completeness"] += ret_completeness
                 route_stat["retrieval_count"] += 1
 
-                if retrieval_eval.relevance < 3:
+                if ret_relevance < 3:
                     low_retrieval_relevance.append(result)
 
-                if retrieval_eval.completeness < 3:
+                if ret_completeness < 3:
                     low_retrieval_completeness.append(result)
 
-        elif expected_route in {"rag", "both"} and retrieval_executed:
+        elif (
+            expected_route in {"rag", "both"}
+            and retrieval_executed
+            and not retrieval_failed
+            and not is_aborted
+            and not eval_failed
+        ):
             retrieval_tracking["evaluation_missing_after_execution"] += 1
             retrieval_evaluation_missing.append(result)
 
@@ -376,7 +420,8 @@ def result_aggregator(results):
     for route, stats in route_stats.items():
 
         tests = stats["tests"]
-        completed = stats["completed_tests"]
+        router_count = stats["router_count"]
+        answer_count = stats["answer_count"]
 
         if tests == 0:
             continue
@@ -384,16 +429,16 @@ def result_aggregator(results):
         route_results[route] = {
             "tests": tests,
             "router_accuracy": (
-                stats["correct_router"] / completed * 100 if completed else 0
+                stats["correct_router"] / router_count * 100 if router_count else 0
             ),
             "router_precision": router_metrics["per_route"][route]["precision"],
             "router_recall": router_metrics["per_route"][route]["recall"],
             "router_f1": router_metrics["per_route"][route]["f1_score"],
             "average_correctness": (
-                stats["correctness"] / completed if completed else 0
+                stats["correctness"] / answer_count if answer_count else 0
             ),
             "average_relevance": (
-                stats["relevance"] / completed if completed else 0
+                stats["relevance"] / answer_count if answer_count else 0
             ),
             "average_groundedness": (
                 stats["groundedness"] / stats["groundedness_count"]
@@ -401,7 +446,7 @@ def result_aggregator(results):
                 else None
             ),
             "average_overall": (
-                stats["overall"] / completed if completed else 0
+                stats["overall"] / answer_count if answer_count else 0
             ),
             "average_retrieval_relevance": (
                 stats["retrieval_relevance"] / stats["retrieval_count"]
@@ -470,6 +515,7 @@ def result_aggregator(results):
             "retrieval_evaluation_inconsistent": retrieval_evaluation_inconsistent,
             "graph_execution": graph_execution_failures,
             "aborted": aborted_cases,
+            "evaluation": evaluation_failures,
         },
         # Preserve every individual evaluation result.
         # This is useful for debugging and later persistence.

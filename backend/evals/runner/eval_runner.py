@@ -13,6 +13,8 @@ from ..evaluators.graph_evaluator.graph_evaluator import validate_graph_executio
 from ..evaluators.retreival_evaluator.retreival_evaluation import retrieval_evaluation
 from ..evaluators.router_evaluator.router_evaluator import router_evaluation
 
+VALID_ROUTES = {"none", "rag", "web", "both"}
+
 
 async def evaluation_runner(
     validated_inputs,
@@ -45,6 +47,13 @@ async def evaluation_runner(
                 checkpoint_thread_id,
             )
 
+            expected_route = validated_outputs[index]["expected_route"]
+            reference_answer = validated_outputs[index]["reference_answer"]
+            reference_evidence = validated_outputs[index].get("reference_evidence")
+
+            res = None
+            evaluation_error: Exception | None = None
+
             try:
                 res = await run_evaluation(
                     question=input_data["question"],
@@ -54,6 +63,7 @@ async def evaluation_runner(
                     graph=graph,
                 )
             except Exception as exc:
+                evaluation_error = exc
                 logger.exception(
                     "evaluation.case.failed | "
                     "run_id={} | case_index={} | "
@@ -63,100 +73,146 @@ async def evaluation_runner(
                     conversation_id,
                     checkpoint_thread_id,
                 )
-                graph_execution = getattr(exc, "graph_execution", None)
+
+            if res is not None:
+                graph_execution = res.graph_execution or validate_graph_execution(
+                    route=res.router,
+                    task_events=[],
+                    aborted=False,
+                )
+                predicted_route = res.router.value
+                generated_answer = res.answer
+                retrieved_context = res.retrieved_context
+                web_context = res.web_context
+                router_for_answer_eval = res.router
+                evaluator_completed = True
+            else:
+                assert evaluation_error is not None
+                graph_execution = getattr(evaluation_error, "graph_execution", None)
                 if graph_execution is None:
                     graph_execution = validate_graph_execution(
                         route=None,
                         task_events=[],
                         aborted=True,
-                        error_type=type(exc).__name__,
+                        error_type=type(evaluation_error).__name__,
                     )
-                results.append(
-                    {
-                        "evaluation_run_id": evaluation_run_id,
-                        "case_index": index,
-                        "checkpoint_thread_id": checkpoint_thread_id,
-                        "question": input_data["question"],
-                        "expected_answer": validated_outputs[index]["reference_answer"],
-                        "generated_answer": None,
-                        "expected_route": validated_outputs[index]["expected_route"],
-                        "predicted_route": graph_execution.get("route"),
-                        "document_retrieval_executed": "retreiver"
-                        in graph_execution.get("completed_nodes", []),
-                        "router_evaluation": None,
-                        "answer_evaluation": None,
-                        "retrieval_evaluation": None,
-                        "graph_execution": graph_execution,
-                        "status": "aborted",
-                        "aborted": True,
-                        "error_type": type(exc).__name__,
-                        "error": str(exc),
-                    }
+                predicted_route = graph_execution.get("route")
+                generated_answer = None
+                retrieved_context = getattr(evaluation_error, "_retrieved_context", None)
+                web_context = None
+                router_for_answer_eval = None
+                evaluator_completed = "evaluator" in graph_execution.get(
+                    "completed_nodes", []
                 )
-                continue
 
-            expected_route = validated_outputs[index]["expected_route"]
-
-            should_evaluate_retrieval = (
-                expected_route in {"rag", "both"}
-                and res.document_retrieval_executed
+            document_retrieval_executed = "retreiver" in graph_execution.get(
+                "executed_nodes", []
+            )
+            retrieval_completed = "retreiver" in graph_execution.get(
+                "completed_nodes", []
             )
 
-            router_eval_res, answer_eval_res, retrieval_eval_res = await asyncio.gather(
-                asyncio.to_thread(
-                    router_evaluation,
-                    validated_outputs[index]["expected_route"],
-                    res.router.value,
+            should_evaluate_router = (
+                res is not None
+                or (evaluator_completed and predicted_route in VALID_ROUTES)
+            )
+            should_evaluate_answer = (
+                generated_answer is not None and router_for_answer_eval is not None
+            )
+            should_evaluate_retrieval = (
+                expected_route in {"rag", "both"}
+                and document_retrieval_executed
+                and retrieval_completed
+                and retrieved_context is not None
+            )
+
+            gathered = await asyncio.gather(
+                (
+                    asyncio.to_thread(
+                        router_evaluation,
+                        expected_route,
+                        predicted_route,
+                    )
+                    if should_evaluate_router
+                    else asyncio.sleep(0, result=None)
                 ),
-                answer_evaluation(
-                    question=input_data["question"],
-                    expected_answer=validated_outputs[index]["reference_answer"],
-                    generated_answer=res.answer,
-                    router=res.router,
-                    retrieved_context=res.retrieved_context,
-                    web_context=res.web_context,
+                (
+                    answer_evaluation(
+                        question=input_data["question"],
+                        expected_answer=reference_answer,
+                        generated_answer=generated_answer,
+                        router=router_for_answer_eval,
+                        retrieved_context=retrieved_context,
+                        web_context=web_context,
+                    )
+                    if should_evaluate_answer
+                    else asyncio.sleep(0, result=None)
                 ),
                 (
                     retrieval_evaluation(
                         question=input_data["question"],
-                        reference_answer=validated_outputs[index]["reference_answer"],
-                        retrieved_context=res.retrieved_context,
-                        reference_evidence=validated_outputs[index].get(
-                            "reference_evidence"
-                        ),
+                        reference_answer=reference_answer,
+                        retrieved_context=retrieved_context,
+                        reference_evidence=reference_evidence,
                     )
                     if should_evaluate_retrieval
                     else asyncio.sleep(0, result=None)
                 ),
+                return_exceptions=True,
             )
 
-            logger.info(
-                "evaluation.case.completed | "
-                "run_id={} | case_index={} | "
-                "checkpoint_thread_id={}",
-                evaluation_run_id,
-                index,
-                checkpoint_thread_id,
-            )
+            router_eval_res, answer_eval_res, retrieval_eval_res = gathered
+            for idx, outcome in enumerate((router_eval_res, answer_eval_res, retrieval_eval_res)):
+                if isinstance(outcome, Exception):
+                    if evaluation_error is None:
+                        evaluation_error = outcome
+                    logger.opt(exception=outcome).error(
+                        "evaluation.case.scoring_failed | "
+                        "run_id={} | case_index={} | "
+                        "conversation_id={} | checkpoint_thread_id={}",
+                        evaluation_run_id,
+                        index,
+                        conversation_id,
+                        checkpoint_thread_id,
+                    )
+                    if idx == 0:
+                        router_eval_res = None
+                    elif idx == 1:
+                        answer_eval_res = None
+                    else:
+                        retrieval_eval_res = None
 
-            results.append(
-                {
-                    "evaluation_run_id": evaluation_run_id,
-                    "case_index": index,
-                    "checkpoint_thread_id": checkpoint_thread_id,
-                    "question": input_data["question"],
-                    "expected_answer": validated_outputs[index]["reference_answer"],
-                    "generated_answer": res.answer,
-                    "expected_route": validated_outputs[index]["expected_route"],
-                    "predicted_route": res.router.value,
-                    "document_retrieval_executed": res.document_retrieval_executed,
-                    "router_evaluation": router_eval_res,
-                    "answer_evaluation": answer_eval_res,
-                    "retrieval_evaluation": retrieval_eval_res,
-                    "graph_execution": res.graph_execution,
-                    "status": "completed",
-                    "aborted": False,
-                }
-            )
+            case_record = {
+                "evaluation_run_id": evaluation_run_id,
+                "case_index": index,
+                "checkpoint_thread_id": checkpoint_thread_id,
+                "question": input_data["question"],
+                "expected_answer": reference_answer,
+                "generated_answer": generated_answer,
+                "expected_route": expected_route,
+                "predicted_route": predicted_route,
+                "document_retrieval_executed": document_retrieval_executed,
+                "router_evaluation": router_eval_res,
+                "answer_evaluation": answer_eval_res,
+                "retrieval_evaluation": retrieval_eval_res,
+                "graph_execution": graph_execution,
+                "evaluation_status": (
+                    "failed" if evaluation_error is not None else "completed"
+                ),
+            }
+            if evaluation_error is not None:
+                case_record["error_type"] = type(evaluation_error).__name__
+                case_record["error"] = str(evaluation_error)
+            else:
+                logger.info(
+                    "evaluation.case.completed | "
+                    "run_id={} | case_index={} | "
+                    "checkpoint_thread_id={}",
+                    evaluation_run_id,
+                    index,
+                    checkpoint_thread_id,
+                )
+
+            results.append(case_record)
 
     return results

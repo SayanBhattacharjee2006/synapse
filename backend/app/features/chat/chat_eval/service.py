@@ -39,6 +39,7 @@ async def run_evaluation(
             inputs,
             config=config,
             stream_mode=["tasks", "values"],
+            version="v1",
         ):
             if mode == "tasks":
                 seq += 1
@@ -56,6 +57,8 @@ async def run_evaluation(
         )
         try:
             setattr(exc, "graph_execution", partial_execution)
+            if "retrieved_context" in latest_state:
+                setattr(exc, "_retrieved_context", latest_state.get("retrieved_context"))
         except Exception:
             pass
         raise
@@ -67,37 +70,48 @@ async def run_evaluation(
         aborted=False,
     )
 
-    messages = response.get("messages") or []
-    answer_message = messages[-1]
-    answer_text = answer_message.text
+    try:
+        messages = response.get("messages") or []
+        if not messages:
+            raise ValueError("Graph returned no messages.")
 
-    if not answer_text.strip():
-        content = answer_message.content
+        answer_message = messages[-1]
+        answer_text = answer_message.text
 
-        block_types = (
-            [
-                block.get("type", "unknown")
-                for block in content
-                if isinstance(block, dict)
-            ]
-            if isinstance(content, list)
-            else []
+        if not isinstance(answer_text, str) or not answer_text.strip():
+            content = getattr(answer_message, "content", None)
+
+            block_types = (
+                [
+                    block.get("type", "unknown")
+                    for block in content
+                    if isinstance(block, dict)
+                ]
+                if isinstance(content, list)
+                else []
+            )
+
+            raise ValueError(
+                f"Graph returned no textual answer. Content block types: {block_types}"
+            )
+
+        document_retrieval_executed = (
+            "retreiver" in graph_execution.get("executed_nodes", [])
+        ) or bool(response.get("document_retrieval_executed", False))
+
+        return EvaluationResult(
+            router=response["router"],
+            retrieved_context=response.get("retrieved_context"),
+            web_context=response.get("web_context"),
+            answer=answer_text,
+            document_retrieval_executed=document_retrieval_executed,
+            graph_execution=graph_execution,
         )
-
-        err = ValueError(
-            f"Graph returned no textual answer. Content block types: {block_types}"
-        )
-        setattr(err, "graph_execution", graph_execution)
-        raise err
-
-    return EvaluationResult(
-        router=response["router"],
-        retrieved_context=response.get("retrieved_context"),
-        web_context=response.get("web_context"),
-        answer=answer_text,
-        document_retrieval_executed=response.get(
-            "document_retrieval_executed",
-            False,
-        ),
-        graph_execution=graph_execution,
-    )
+    except Exception as exc:
+        try:
+            setattr(exc, "graph_execution", graph_execution)
+            if "retrieved_context" in response:
+                setattr(exc, "_retrieved_context", response.get("retrieved_context"))
+        except Exception:
+            pass
+        raise

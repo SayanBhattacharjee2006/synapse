@@ -566,12 +566,20 @@ async def test_evaluation_runner_and_result_aggregator_handle_aborted_and_misrou
         )
 
     assert len(results) == 2
-    assert results[0]["aborted"] is False
+    assert results[0]["evaluation_status"] == "completed"
     assert results[0]["router_evaluation"] == 0
+    assert results[0]["document_retrieval_executed"] is False
+    assert results[0]["graph_execution"]["status"] == "completed"
     assert results[0]["graph_execution"]["execution_valid"] is True
     assert results[0]["graph_execution"]["route"] == "web"
 
-    assert results[1]["aborted"] is True
+    assert results[1]["evaluation_status"] == "failed"
+    assert results[1]["predicted_route"] == "rag"
+    assert results[1]["router_evaluation"] == 1
+    assert results[1]["document_retrieval_executed"] is True
+    assert results[1]["answer_evaluation"] is None
+    assert results[1]["retrieval_evaluation"] is None
+    assert results[1]["graph_execution"]["status"] == "aborted"
     assert results[1]["graph_execution"]["aborted"] is True
     assert results[1]["graph_execution"]["failed_nodes"] == ["retreiver"]
     assert results[1]["graph_execution"]["not_started_nodes"] == ["full_context_builder", "llm"]
@@ -580,14 +588,17 @@ async def test_evaluation_runner_and_result_aggregator_handle_aborted_and_misrou
     ge_metrics = agg["graph_execution"]
 
     assert agg["total_tests"] == 2
-    assert agg["metrics"]["router_accuracy"] == 0.0
+    assert agg["metrics"]["router_accuracy"] == 50.0
     assert agg["metrics"]["average_correctness"] == 4.0
+    assert agg["retrieval_tracking"]["executed"] == 1
+    assert agg["retrieval_tracking"]["not_executed"] == 1
+    assert agg["retrieval_tracking"]["evaluation_missing_after_execution"] == 0
 
     assert ge_metrics["total_evaluated"] == 2
     assert ge_metrics["completed_executions"] == 1
     assert ge_metrics["aborted_executions"] == 1
     assert ge_metrics["valid_executions"] == 1
-    assert ge_metrics["invalid_executions"] == 1
+    assert ge_metrics["invalid_executions"] == 0
     assert ge_metrics["validity_rate"] == 50.0
     assert ge_metrics["total_missing_node_violations"] == 0
     assert ge_metrics["failed_node_frequency"] == {"retreiver": 1}
@@ -596,4 +607,366 @@ async def test_evaluation_runner_and_result_aggregator_handle_aborted_and_misrou
     assert ge_metrics["by_route"]["rag"]["aborted_executions"] == 1
     assert ge_metrics["by_route"]["rag"]["validity_rate"] == 0.0
     assert len(agg["failures"]["aborted"]) == 1
-    assert len(agg["failures"]["graph_execution"]) == 1
+    assert len(agg["failures"]["evaluation"]) == 1
+    assert len(agg["failures"]["graph_execution"]) == 0
+
+
+# ============================================================================
+# 5. Targeted Correction Pass Tests (Tests 1-8)
+# ============================================================================
+
+
+@pytest.mark.asyncio
+async def test_1_successful_graph_failed_answer_extraction():
+    saver = InMemorySaver()
+    graph = get_graph(saver)
+
+    # 1a. Direct run_evaluation with whitespace-only answer preserves completed graph trace
+    with (
+        patch("app.ai.graph.nodes.routing.router_llm", _mock_router_returning(RouterType.NONE)),
+        patch("app.ai.graph.nodes.context.llm", _mock_llm_returning("   ")),
+    ):
+        with pytest.raises(ValueError, match="no textual answer") as exc_info:
+            await run_evaluation("Hi", "c1", "thread-empty-answer", False, graph)
+
+    ge = exc_info.value.graph_execution
+    assert ge["status"] == "completed"
+    assert ge["aborted"] is False
+    assert ge["execution_valid"] is True
+    assert ge["completed_nodes"] == ["summarisation", "evaluator", "full_context_builder", "llm"]
+
+    # 1b. Direct run_evaluation when graph finishes with empty messages still retains trace
+    class _EmptyMessagesGraph:
+        async def astream(self, inputs, config=None, stream_mode=None, version=None):
+            yield ("tasks", {"id": "1", "name": "summarisation", "input": {}, "triggers": ()})
+            yield ("tasks", {"id": "1", "name": "summarisation", "result": {}, "error": None, "interrupts": []})
+            yield ("tasks", {"id": "2", "name": "evaluator", "input": {}, "triggers": ()})
+            yield ("tasks", {"id": "2", "name": "evaluator", "result": {"router": RouterType.NONE}, "error": None, "interrupts": []})
+            yield ("tasks", {"id": "3", "name": "full_context_builder", "input": {}, "triggers": ()})
+            yield ("tasks", {"id": "3", "name": "full_context_builder", "result": {}, "error": None, "interrupts": []})
+            yield ("tasks", {"id": "4", "name": "llm", "input": {}, "triggers": ()})
+            yield ("tasks", {"id": "4", "name": "llm", "result": {}, "error": None, "interrupts": []})
+            yield ("values", {"router": RouterType.NONE, "messages": []})
+
+    with pytest.raises(ValueError, match="no messages") as empty_msg_exc:
+        await run_evaluation("Hi", "c1", "thread-no-messages", False, _EmptyMessagesGraph())
+
+    assert empty_msg_exc.value.graph_execution["status"] == "completed"
+    assert empty_msg_exc.value.graph_execution["execution_valid"] is True
+
+    # 1c. evaluation_runner records graph completed + evaluation failed, and aggregator separates them
+    @asynccontextmanager
+    async def fake_checkpointer(conn_str):
+        yield saver
+
+    saver.setup = AsyncMock(return_value=None)
+
+    with (
+        patch("evals.runner.eval_runner.AsyncPostgresSaver.from_conn_string", fake_checkpointer),
+        patch("app.ai.graph.nodes.routing.router_llm", _mock_router_returning(RouterType.NONE)),
+        patch("app.ai.graph.nodes.context.llm", _mock_llm_returning("")),
+        patch("evals.runner.eval_runner.answer_evaluation", AsyncMock()) as mock_ans_eval,
+    ):
+        results = await evaluation_runner(
+            validated_inputs=[{"question": "Hi"}],
+            conversation_id="c1",
+            has_uploaded_documents=False,
+            validated_outputs=[
+                {"expected_route": "none", "reference_answer": "Hello!", "reference_evidence": None}
+            ],
+        )
+
+    assert len(results) == 1
+    case = results[0]
+    assert case["graph_execution"]["status"] == "completed"
+    assert case["graph_execution"]["execution_valid"] is True
+    assert case["evaluation_status"] == "failed"
+    assert case["router_evaluation"] == 1
+    assert case["answer_evaluation"] is None
+    assert mock_ans_eval.await_count == 0
+
+    agg = result_aggregator(results)
+    assert agg["graph_execution"]["completed_executions"] == 1
+    assert agg["graph_execution"]["aborted_executions"] == 0
+    assert agg["graph_execution"]["valid_executions"] == 1
+    assert len(agg["failures"]["aborted"]) == 0
+    assert len(agg["failures"]["graph_execution"]) == 0
+    assert len(agg["failures"]["evaluation"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_3_4_5_6_retrieval_attempt_and_router_independence_under_failures():
+    saver = InMemorySaver()
+
+    @asynccontextmanager
+    async def fake_checkpointer(conn_str):
+        yield saver
+
+    saver.setup = AsyncMock(return_value=None)
+
+    # Scenario A (Tests 3 & 5): Router succeeds ('rag'), downstream retreiver starts and fails
+    # Scenario B (Test 4): 'none' route -> retreiver never starts
+    # Scenario C (Test 6): Evaluator itself fails -> no predicted route, router eval skipped, retreiver never starts
+    call_idx = 0
+
+    def router_side_effect(messages):
+        nonlocal call_idx
+        call_idx += 1
+        if call_idx == 1:
+            return EvaluatorResponseSchema(router=RouterType.RAG, rag_query="q")
+        if call_idx == 2:
+            return EvaluatorResponseSchema(router=RouterType.NONE)
+        raise RuntimeError("router crashed")
+
+    mock_router = AsyncMock()
+    mock_router.ainvoke = AsyncMock(side_effect=router_side_effect)
+
+    with (
+        patch("evals.runner.eval_runner.AsyncPostgresSaver.from_conn_string", fake_checkpointer),
+        patch("app.ai.graph.nodes.routing.router_llm", mock_router),
+        patch("app.ai.graph.nodes.document_retrieval.retrieve_document_summaries", AsyncMock(return_value=[])),
+        patch("app.ai.graph.nodes.document_retrieval.retreive_context", AsyncMock(side_effect=RuntimeError("qdrant down"))),
+        patch("app.ai.graph.nodes.context.llm", _mock_llm_returning("Plain answer")),
+        patch("evals.runner.eval_runner.router_evaluation", wraps=lambda exp, pred: int(exp == pred)) as spy_router_eval,
+        patch(
+            "evals.runner.eval_runner.answer_evaluation",
+            AsyncMock(
+                return_value=AnswerEvalSchema(
+                    correctness=5, relevance=5, groundedness=None, overall=5, reason="OK"
+                )
+            ),
+        ) as mock_ans_eval,
+        patch("evals.runner.eval_runner.retrieval_evaluation", AsyncMock()) as mock_ret_eval,
+    ):
+        results = await evaluation_runner(
+            validated_inputs=[
+                {"question": "Q1 (rag abort)"},
+                {"question": "Q2 (none ok)"},
+                {"question": "Q3 (evaluator fail)"},
+            ],
+            conversation_id="c1",
+            has_uploaded_documents=True,
+            validated_outputs=[
+                {"expected_route": "rag", "reference_answer": "A1", "reference_evidence": None},
+                {"expected_route": "none", "reference_answer": "A2", "reference_evidence": None},
+                {"expected_route": "web", "reference_answer": "A3", "reference_evidence": None},
+            ],
+        )
+
+    assert len(results) == 3
+
+    # Tests 3 & 5 checks on Case 0
+    c0 = results[0]
+    assert c0["graph_execution"]["status"] == "aborted"
+    assert c0["evaluation_status"] == "failed"
+    assert "retreiver" in c0["graph_execution"]["executed_nodes"]
+    assert "retreiver" not in c0["graph_execution"]["completed_nodes"]
+    assert c0["graph_execution"]["failed_nodes"] == ["retreiver"]
+    assert c0["document_retrieval_executed"] is True
+    assert c0["predicted_route"] == "rag"
+    assert c0["router_evaluation"] == 1
+    assert c0["answer_evaluation"] is None
+    assert c0["retrieval_evaluation"] is None
+
+    # Test 4 check on Case 1
+    c1 = results[1]
+    assert c1["graph_execution"]["status"] == "completed"
+    assert c1["evaluation_status"] == "completed"
+    assert "retreiver" not in c1["graph_execution"]["executed_nodes"]
+    assert c1["document_retrieval_executed"] is False
+
+    # Test 6 check on Case 2 (evaluator failed)
+    c2 = results[2]
+    assert c2["graph_execution"]["status"] == "aborted"
+    assert c2["evaluation_status"] == "failed"
+    assert c2["predicted_route"] is None
+    assert c2["router_evaluation"] is None
+    assert c2["document_retrieval_executed"] is False
+    assert c2["graph_execution"]["completed_nodes"] == ["summarisation"]
+    assert c2["graph_execution"]["failed_nodes"] == ["evaluator"]
+    assert spy_router_eval.call_count == 2  # Called for Q1 and Q2, skipped for Q3
+    assert mock_ans_eval.await_count == 1  # Called only for Q2
+    assert mock_ret_eval.await_count == 0
+
+
+@pytest.mark.asyncio
+async def test_7_explicit_stream_version_v1_format_verification():
+    # 7a. Verify run_evaluation explicitly passes stream_mode=['tasks', 'values'] and version='v1'
+    captured_kwargs: dict = {}
+    graph = get_graph(InMemorySaver())
+    orig_astream = graph.astream
+
+    async def recording_astream(*args, **kwargs):
+        captured_kwargs.update(kwargs)
+        async for item in orig_astream(*args, **kwargs):
+            yield item
+
+    with (
+        patch.object(graph, "astream", side_effect=recording_astream),
+        patch("app.ai.graph.nodes.routing.router_llm", _mock_router_returning(RouterType.NONE)),
+        patch("app.ai.graph.nodes.context.llm", _mock_llm_returning("Streamed v1 answer")),
+    ):
+        res = await run_evaluation("Test v1", "c1", "thread-v1-check", False, graph)
+
+    assert captured_kwargs["stream_mode"] == ["tasks", "values"]
+    assert captured_kwargs["version"] == "v1"
+    assert res.graph_execution["execution_valid"] is True
+
+    # 7b. Verify actual v1 task-start, task-result, and values payloads from real LangGraph runtime
+    observed_modes: list[str] = []
+    parsed_events: list[dict] = []
+    seq = 0
+    with (
+        patch("app.ai.graph.nodes.routing.router_llm", _mock_router_returning(RouterType.NONE)),
+        patch("app.ai.graph.nodes.context.llm", _mock_llm_returning("OK")),
+    ):
+        async for mode, chunk in graph.astream(
+            {
+                "messages": [HumanMessage(content="Test v1")],
+                "conversation_id": "c1",
+                "has_uploaded_documents": False,
+                "document_retrieval_executed": False,
+            },
+            config={"configurable": {"thread_id": "thread-v1-raw"}},
+            stream_mode=["tasks", "values"],
+            version="v1",
+        ):
+            observed_modes.append(mode)
+            if mode == "tasks":
+                seq += 1
+                parsed = parse_task_event(chunk, seq=seq)
+                assert parsed is not None
+                parsed_events.append(parsed)
+            elif mode == "values":
+                assert isinstance(chunk, dict)
+
+    assert "tasks" in observed_modes
+    assert "values" in observed_modes
+    assert any(e["event_type"] == "task_start" for e in parsed_events)
+    assert any(e["event_type"] == "task_result" for e in parsed_events)
+
+
+def test_8_aggregation_consistency_and_legacy_compatibility():
+    # Combine:
+    # 1) Legacy record without graph_execution or evaluation_status (with dict scores)
+    # 2) Completed valid graph where evaluation_status == 'failed' (e.g., answer scoring failed)
+    # 3) Completed invalid graph path (missing 'web')
+    # 4) Aborted downstream rag execution where router succeeded and retreiver failed after starting
+    results = [
+        {
+            "expected_route": "none",
+            "predicted_route": "none",
+            "document_retrieval_executed": False,
+            "router_evaluation": 1,
+            "answer_evaluation": {
+                "correctness": 5,
+                "relevance": 5,
+                "groundedness": None,
+                "overall": 5,
+                "reason": "Legacy pass",
+            },
+            "retrieval_evaluation": None,
+        },
+        {
+            "expected_route": "none",
+            "predicted_route": "none",
+            "document_retrieval_executed": False,
+            "router_evaluation": 1,
+            "answer_evaluation": None,
+            "retrieval_evaluation": None,
+            "evaluation_status": "failed",
+            "graph_execution": {
+                "status": "completed",
+                "aborted": False,
+                "route": "none",
+                "executed_nodes": ["summarisation", "evaluator", "full_context_builder", "llm"],
+                "completed_nodes": ["summarisation", "evaluator", "full_context_builder", "llm"],
+                "failed_nodes": [],
+                "not_started_nodes": [],
+                "missing_nodes": [],
+                "unexpected_nodes": [],
+                "ordering_violations": [],
+                "execution_valid": True,
+                "error_type": None,
+            },
+        },
+        {
+            "expected_route": "web",
+            "predicted_route": "web",
+            "document_retrieval_executed": False,
+            "router_evaluation": 1,
+            "answer_evaluation": AnswerEvalSchema(
+                correctness=4, relevance=4, groundedness=4, overall=4, reason="OK"
+            ),
+            "retrieval_evaluation": None,
+            "evaluation_status": "completed",
+            "graph_execution": {
+                "status": "completed",
+                "aborted": False,
+                "route": "web",
+                "executed_nodes": ["summarisation", "evaluator", "full_context_builder", "llm"],
+                "completed_nodes": ["summarisation", "evaluator", "full_context_builder", "llm"],
+                "failed_nodes": [],
+                "not_started_nodes": [],
+                "missing_nodes": ["web"],
+                "unexpected_nodes": [],
+                "ordering_violations": [],
+                "execution_valid": False,
+                "error_type": None,
+            },
+        },
+        {
+            "expected_route": "rag",
+            "predicted_route": "rag",
+            "document_retrieval_executed": True,
+            "router_evaluation": 1,
+            "answer_evaluation": None,
+            "retrieval_evaluation": None,
+            "evaluation_status": "failed",
+            "graph_execution": {
+                "status": "aborted",
+                "aborted": True,
+                "route": "rag",
+                "executed_nodes": ["summarisation", "evaluator", "doc_summary_retrieval", "retreiver"],
+                "completed_nodes": ["summarisation", "evaluator", "doc_summary_retrieval"],
+                "failed_nodes": ["retreiver"],
+                "not_started_nodes": ["full_context_builder", "llm"],
+                "missing_nodes": [],
+                "unexpected_nodes": [],
+                "ordering_violations": [],
+                "execution_valid": False,
+                "error_type": "RuntimeError",
+            },
+        },
+    ]
+
+    agg = result_aggregator(results)
+    ge = agg["graph_execution"]
+
+    # Graph counts vs evaluation failures vs aborted vs invalid path
+    assert agg["total_tests"] == 4
+    assert ge["total_evaluated"] == 3  # Legacy case excluded from graph metrics cleanly
+    assert ge["completed_executions"] == 2  # Includes eval-failed completed run + invalid-path completed run
+    assert ge["valid_executions"] == 1
+    assert ge["invalid_executions"] == 1  # Invalid path distinct from aborted
+    assert ge["aborted_executions"] == 1
+
+    # Failures lists stay distinct
+    assert len(agg["failures"]["graph_execution"]) == 1  # Invalid path only
+    assert len(agg["failures"]["aborted"]) == 1  # Aborted graph only
+    assert len(agg["failures"]["evaluation"]) == 2  # Eval-failed completed + aborted run
+
+    # Router metrics include all 4 cases (including downstream aborted rag case)
+    assert agg["metrics"]["router_accuracy"] == 100.0
+    assert agg["by_route"]["rag"]["router_accuracy"] == 100.0
+
+    # Retrieval tracking includes failed retrieval attempt without spurious missing-eval error
+    assert agg["retrieval_tracking"]["executed"] == 1
+    assert agg["retrieval_tracking"]["not_executed"] == 3
+    assert agg["retrieval_tracking"]["evaluation_missing_after_execution"] == 0
+
+    # Legacy-only aggregation continues cleanly
+    legacy_agg = result_aggregator([results[0]])
+    assert legacy_agg["total_tests"] == 1
+    assert legacy_agg["graph_execution"]["total_evaluated"] == 0
+    assert legacy_agg["metrics"]["average_correctness"] == 5.0
