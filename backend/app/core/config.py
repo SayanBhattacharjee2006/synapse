@@ -48,13 +48,18 @@ class Settings(BaseSettings):
     MAX_SUMMARY_REDUCTION_ROUNDS: int = 15
     MAX_REDUCER_INPUT_TOKENS: int = 12000
     MAX_CONCURRENT_DOCUMENT_PROCESSING: int = Field(default=1, ge=1)
+    MAX_CONCURRENT_SUMMARIZATION_CALLS: int = Field(default=3, ge=1)
 
-    @field_validator("MAX_CONCURRENT_DOCUMENT_PROCESSING", mode="before")
+    @field_validator(
+        "MAX_CONCURRENT_DOCUMENT_PROCESSING",
+        "MAX_CONCURRENT_SUMMARIZATION_CALLS",
+        mode="before",
+    )
     @classmethod
-    def validate_concurrency_not_bool(cls, value):
+    def validate_concurrency_not_bool(cls, value, info):
         if isinstance(value, bool):
             raise ValueError(
-                "MAX_CONCURRENT_DOCUMENT_PROCESSING must be a positive integer, not a boolean"
+                f"{info.field_name} must be a positive integer, not a boolean"
             )
         return value
 

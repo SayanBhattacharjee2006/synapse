@@ -61,16 +61,55 @@ async def load_and_chunk_document(
     return text_chunks
 
 
-async def ingest_document(text_chunks: list[LangchainDocument]) -> None:
-    """Generate dense embeddings and index chunks into Qdrant."""
-    texts = [chunk.page_content for chunk in text_chunks]
+DEFAULT_INGESTION_BATCH_SIZE = 25
 
-    dense_vectors = await embed_chunks_in_batches(texts, 32)
 
-    points = build_chunk_points(
-        text_chunks=text_chunks,
-        dense_vectors=dense_vectors,
+async def _ingest_batch(
+    batch_chunks: list[LangchainDocument],
+    start_index: int,
+    embed_batch_size: int,
+    upsert_batch_size: int,
+) -> None:
+    """Embed and upsert a single bounded chunk batch so batch buffers go out of scope promptly."""
+    batch_texts = [chunk.page_content for chunk in batch_chunks]
+    batch_vectors = await embed_chunks_in_batches(
+        batch_texts, embed_batch_size
+    )
+    if len(batch_vectors) != len(batch_chunks):
+        raise ValueError(
+            f"Embedding count mismatch at chunk offset {start_index}: "
+            f"expected {len(batch_chunks)}, got {len(batch_vectors)}"
+        )
+
+    batch_points = build_chunk_points(
+        text_chunks=batch_chunks,
+        dense_vectors=batch_vectors,
+        start_index=start_index,
+    )
+    await upsert_document_chunks(
+        points=batch_points, batch_size=upsert_batch_size
     )
 
-    await upsert_document_chunks(points=points, batch_size=25)
+
+async def ingest_document(
+    text_chunks: list[LangchainDocument],
+    batch_size: int = DEFAULT_INGESTION_BATCH_SIZE,
+) -> None:
+    """Incrementally embed and index document chunks into Qdrant in bounded batches."""
+    if batch_size <= 0:
+        raise ValueError("batch_size must be a positive integer.")
+
+    if not text_chunks:
+        return
+
+    embed_batch_size = min(batch_size, 32)
+    upsert_batch_size = min(batch_size, DEFAULT_INGESTION_BATCH_SIZE)
+
+    for start_index in range(0, len(text_chunks), batch_size):
+        await _ingest_batch(
+            batch_chunks=text_chunks[start_index : start_index + batch_size],
+            start_index=start_index,
+            embed_batch_size=embed_batch_size,
+            upsert_batch_size=upsert_batch_size,
+        )
 

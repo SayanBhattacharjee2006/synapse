@@ -1,4 +1,6 @@
 import asyncio
+from collections.abc import Awaitable, Callable
+import inspect
 import uuid
 
 from app.ai.rag.ingestion.service import (
@@ -25,6 +27,7 @@ class DocumentKnowledgeService:
         user_id: uuid.UUID,
         filename: str,
         file_path: str,
+        on_file_consumed: Callable[[], Awaitable[None] | None] | None = None,
     ) -> DocumentProfile:
         logger.bind(
             document_id=str(document_id),
@@ -41,20 +44,16 @@ class DocumentKnowledgeService:
             filename=filename,
         )
 
+        # File is completely parsed into memory; release temporary file before vector/LLM work.
+        if on_file_consumed is not None:
+            callback_result = on_file_consumed()
+            if inspect.isawaitable(callback_result):
+                await callback_result
+
         try:
-            # Wait for both concurrent branches to settle before cleanup so an
-            # in-flight ingestion cannot write chunks after deletion runs.
-            ingest_result, profile_result = await asyncio.gather(
-                ingest_document(text_chunks),
-                generate_document_profile(text_chunks),
-                return_exceptions=True,
-            )
-
-            for result in (ingest_result, profile_result):
-                if isinstance(result, BaseException):
-                    raise result
-
-            doc_profile = profile_result
+            # Execute ingestion before profile generation so their memory peaks do not overlap.
+            await ingest_document(text_chunks)
+            doc_profile = await generate_document_profile(text_chunks)
 
             # Store summary vector embedding in Qdrant summary collection
             await store_document_summary(
@@ -64,7 +63,7 @@ class DocumentKnowledgeService:
                 filename=filename,
                 document_profile=doc_profile,
             )
-        except Exception:
+        except (Exception, asyncio.CancelledError):
             try:
                 await self.delete_document_knowledge(document_id)
             except Exception:

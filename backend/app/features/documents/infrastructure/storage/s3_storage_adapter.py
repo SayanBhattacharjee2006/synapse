@@ -1,11 +1,24 @@
+import asyncio
+import os
 from typing import Any
 import aioboto3
+import aiofiles
 from botocore.exceptions import ClientError
 
 from app.features.documents.application.exceptions import ObjectNotFoundError
 from app.features.documents.application.interfaces.object_storage import (
     ObjectStorage,
 )
+
+DOWNLOAD_CHUNK_SIZE = 256 * 1024  # 256 KiB
+
+
+def _remove_partial_file(path: str) -> None:
+    """Remove a partially downloaded file without masking the primary exception."""
+    try:
+        os.remove(path)
+    except OSError:
+        pass
 
 
 class S3StorageAdapter(ObjectStorage):
@@ -67,16 +80,22 @@ class S3StorageAdapter(ObjectStorage):
                     Bucket=self._bucket_name, Key=key
                 )
                 async with resp["Body"] as stream:
-                    content = await stream.read()
-                    with open(destination_path, "wb") as f:
-                        f.write(content)
+                    async with aiofiles.open(
+                        destination_path, "wb"
+                    ) as file_handle:
+                        while chunk := await stream.read(DOWNLOAD_CHUNK_SIZE):
+                            await file_handle.write(chunk)
                 return destination_path
             except ClientError as e:
+                _remove_partial_file(destination_path)
                 error_code = e.response.get("Error", {}).get("Code", "")
                 if error_code in ("404", "NoSuchKey", "NotFound"):
                     raise ObjectNotFoundError(
                         f"Object '{key}' not found for download"
                     ) from e
+                raise
+            except (Exception, asyncio.CancelledError):
+                _remove_partial_file(destination_path)
                 raise
 
     async def delete_object(self, key: str) -> None:

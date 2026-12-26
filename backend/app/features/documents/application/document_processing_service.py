@@ -1,9 +1,10 @@
 import asyncio
 from datetime import datetime, timezone
+import inspect
 import os
 from pathlib import Path
 import tempfile
-from typing import Callable
+from typing import Any, Callable
 import uuid
 
 from app.core.logging import logger
@@ -34,6 +35,19 @@ class DocumentProcessingService:
         self._semaphore = (
             semaphore if semaphore is not None else asyncio.Semaphore(1)
         )
+
+    def _cleanup_temp_file(self, temp_file_path: str | None) -> None:
+        """Delete a temporary processing file idempotently."""
+        if not temp_file_path:
+            return
+        try:
+            os.remove(temp_file_path)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            logger.bind(temp_file_path=temp_file_path).warning(
+                "document.temp_file_cleanup_failed"
+            )
 
     async def process_document_by_id(self, document_id: uuid.UUID) -> None:
         """Process document using an independent database session with concurrency limiting."""
@@ -80,6 +94,16 @@ class DocumentProcessingService:
 
             await self._storage.download_file(s3_key, temp_file_path)
 
+            # Release temporary file immediately after parsing/chunking when supported
+            pipeline_kwargs: dict[str, Any] = {}
+            params = inspect.signature(
+                self._knowledge_pipeline.process_document_knowledge
+            ).parameters
+            if "on_file_consumed" in params:
+                pipeline_kwargs["on_file_consumed"] = (
+                    lambda: self._cleanup_temp_file(temp_file_path)
+                )
+
             # Delegate knowledge indexing and algorithmic summarization to adapter
             doc_profile = (
                 await self._knowledge_pipeline.process_document_knowledge(
@@ -88,6 +112,7 @@ class DocumentProcessingService:
                     user_id=user_id,
                     filename=filename,
                     file_path=temp_file_path,
+                    **pipeline_kwargs,
                 )
             )
 
@@ -147,8 +172,4 @@ class DocumentProcessingService:
                 )
 
         finally:
-            if temp_file_path and os.path.exists(temp_file_path):
-                try:
-                    os.remove(temp_file_path)
-                except OSError:
-                    pass
+            self._cleanup_temp_file(temp_file_path)

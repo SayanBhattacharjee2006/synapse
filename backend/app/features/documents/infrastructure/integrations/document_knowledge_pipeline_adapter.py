@@ -1,3 +1,4 @@
+from collections.abc import Awaitable, Callable
 import uuid
 
 from app.ai.rag.document_knowledge_service import DocumentKnowledgeService
@@ -26,6 +27,7 @@ class DocumentKnowledgePipelineAdapter(DocumentKnowledgePipeline):
         user_id: uuid.UUID,
         filename: str,
         file_path: str,
+        on_file_consumed: Callable[[], Awaitable[None] | None] | None = None,
     ) -> DocumentProfile:
         return await self._knowledge_service.process_document_knowledge(
             document_id=document_id,
@@ -33,6 +35,7 @@ class DocumentKnowledgePipelineAdapter(DocumentKnowledgePipeline):
             user_id=user_id,
             filename=filename,
             file_path=file_path,
+            on_file_consumed=on_file_consumed,
         )
 
     async def delete_document_knowledge(

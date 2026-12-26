@@ -10,6 +10,46 @@ from app.contracts.document_profile import DocumentProfile
 from app.core.config import settings
 from app.core.logging import logger
 
+_summarization_semaphore: asyncio.Semaphore | None = None
+_summarization_semaphore_limit: int | None = None
+
+
+def get_summarization_semaphore() -> asyncio.Semaphore:
+    """Return the shared process-level semaphore for summarization LLM calls."""
+    global _summarization_semaphore, _summarization_semaphore_limit
+    limit = settings.MAX_CONCURRENT_SUMMARIZATION_CALLS
+    if (
+        _summarization_semaphore is None
+        or _summarization_semaphore_limit != limit
+    ):
+        _summarization_semaphore = asyncio.Semaphore(limit)
+        _summarization_semaphore_limit = limit
+    return _summarization_semaphore
+
+
+async def _call_bounded(semaphore: asyncio.Semaphore, fn, *args):
+    """Acquire the shared semaphore before constructing and awaiting an LLM task."""
+    async with semaphore:
+        return await fn(*args)
+
+
+async def _gather_bounded(
+    semaphore: asyncio.Semaphore,
+    fn,
+    items: list,
+) -> list:
+    """Run bounded async calls and ensure siblings unwind before propagating errors."""
+    tasks: list[asyncio.Task] = []
+    try:
+        async with asyncio.TaskGroup() as tg:
+            tasks = [
+                tg.create_task(_call_bounded(semaphore, fn, item))
+                for item in items
+            ]
+    except ExceptionGroup as eg:
+        raise eg.exceptions[0] from eg
+    return [task.result() for task in tasks]
+
 
 def _split_oversized_summaries(
     summaries: list[IntermediateSummary],
@@ -38,21 +78,26 @@ def _split_oversized_summaries(
 async def _run_reduction_round(
     groups: list[list[IntermediateSummary]],
     threshold: int,
+    semaphore: asyncio.Semaphore | None = None,
 ) -> list[IntermediateSummary]:
     """Reduce multi-item and oversized singleton groups while preserving within-budget singletons."""
-    indexed_tasks: list[tuple[int, asyncio.Future]] = []
+    sem = semaphore if semaphore is not None else get_summarization_semaphore()
+    indexed_groups: list[tuple[int, list[IntermediateSummary]]] = []
     results: list[IntermediateSummary | None] = [None] * len(groups)
 
     for idx, group in enumerate(groups):
         if len(group) == 1 and get_token_count(group[0].summary) <= threshold:
             results[idx] = group[0]
         else:
-            coro = intermediate_reducer(group)
-            indexed_tasks.append((idx, coro))
+            indexed_groups.append((idx, group))
 
-    if indexed_tasks:
-        reduced = await asyncio.gather(*(coro for _, coro in indexed_tasks))
-        for (idx, _), summary in zip(indexed_tasks, reduced):
+    if indexed_groups:
+        reduced = await _gather_bounded(
+            sem,
+            intermediate_reducer,
+            [group for _, group in indexed_groups],
+        )
+        for (idx, _), summary in zip(indexed_groups, reduced):
             results[idx] = summary
 
     return [item for item in results if item is not None]
@@ -60,7 +105,9 @@ async def _run_reduction_round(
 
 async def execute_mapper_stage(
     chunks: list[Document],
+    semaphore: asyncio.Semaphore | None = None,
 ) -> list[IntermediateSummary]:
+    sem = semaphore if semaphore is not None else get_summarization_semaphore()
     mapper_threshold = settings.SUMMARY_CHUNK_GROUPING_THRESHOLD
     document_groups = group_by_tokens(
         chunks,
@@ -79,8 +126,8 @@ async def execute_mapper_stage(
         group_token_counts=group_token_counts,
     ).info("document.summary.mapper.started")
 
-    summarized_groups = await asyncio.gather(
-        *(summarize_group(group) for group in document_groups)
+    summarized_groups = await _gather_bounded(
+        sem, summarize_group, document_groups
     )
 
     output_summary_token_counts = [
@@ -98,9 +145,12 @@ async def execute_mapper_stage(
 
 async def execute_reducer_stage(
     summary_list: list[IntermediateSummary],
+    semaphore: asyncio.Semaphore | None = None,
 ) -> DocumentProfile:
     if not summary_list:
         raise ValueError("Cannot reduce an empty summary list.")
+
+    sem = semaphore if semaphore is not None else get_summarization_semaphore()
 
     threshold = settings.INTERMEDIATE_SUMMARY_THRESOLD
     max_rounds = getattr(settings, "MAX_SUMMARY_REDUCTION_ROUNDS", 15)
@@ -186,6 +236,7 @@ async def execute_reducer_stage(
         new_summary_list = await _run_reduction_round(
             summarised_groups,
             threshold=threshold,
+            semaphore=sem,
         )
 
         output_summary_count = len(new_summary_list)
@@ -226,7 +277,7 @@ async def execute_reducer_stage(
 
         summary_list = new_summary_list
 
-    final_summary = await final_reducer(summary_list[0])
+    final_summary = await _call_bounded(sem, final_reducer, summary_list[0])
 
     logger.bind(
         reduction_rounds=reduction_round,
@@ -235,9 +286,15 @@ async def execute_reducer_stage(
     return final_summary
 
 
-async def generate_document_profile(chunks: list[Document]) -> DocumentProfile:
+async def generate_document_profile(
+    chunks: list[Document],
+    semaphore: asyncio.Semaphore | None = None,
+) -> DocumentProfile:
     """Pure algorithmic document profile generation from LangChain chunks."""
-    intermediate_summaries = await execute_mapper_stage(chunks)
-    document_profile = await execute_reducer_stage(intermediate_summaries)
+    sem = semaphore if semaphore is not None else get_summarization_semaphore()
+    intermediate_summaries = await execute_mapper_stage(chunks, semaphore=sem)
+    document_profile = await execute_reducer_stage(
+        intermediate_summaries, semaphore=sem
+    )
     return document_profile
 

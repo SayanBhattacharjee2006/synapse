@@ -25,27 +25,45 @@ def _make_sample_chunks(document_id: uuid.UUID, conversation_id: uuid.UUID, user
 
 
 @pytest.mark.asyncio
-async def test_process_document_knowledge_success_does_not_trigger_cleanup():
+async def test_process_document_knowledge_runs_sequentially_and_skips_cleanup_on_success():
     doc_id = uuid.uuid4()
     convo_id = uuid.uuid4()
     user_id = uuid.uuid4()
     chunks = _make_sample_chunks(doc_id, convo_id, user_id)
     expected_profile = DocumentProfile(summary="Summary", topics=["Topic A"])
+    events: list[str] = []
+    ingestion_finished = False
 
-    mock_load = AsyncMock(return_value=chunks)
-    mock_ingest = AsyncMock(return_value=None)
-    mock_profile = AsyncMock(return_value=expected_profile)
-    mock_store_summary = AsyncMock(return_value=None)
-    mock_del_chunks = AsyncMock(return_value=None)
-    mock_del_summary = AsyncMock(return_value=None)
+    async def fake_load(**_kwargs):
+        events.append("load")
+        return chunks
 
+    async def fake_ingest(_chunks):
+        nonlocal ingestion_finished
+        events.append("ingest.start")
+        await asyncio.sleep(0.01)
+        ingestion_finished = True
+        events.append("ingest.done")
+
+    async def fake_profile(_chunks):
+        assert ingestion_finished is True
+        events.append("profile.start")
+        await asyncio.sleep(0.01)
+        events.append("profile.done")
+        return expected_profile
+
+    async def fake_store_summary(**_kwargs):
+        events.append("summary.store")
+
+    mock_del_chunks = AsyncMock()
+    mock_del_summary = AsyncMock()
     service = DocumentKnowledgeService()
 
     with (
-        patch("app.ai.rag.document_knowledge_service.load_and_chunk_document", mock_load),
-        patch("app.ai.rag.document_knowledge_service.ingest_document", mock_ingest),
-        patch("app.ai.rag.document_knowledge_service.generate_document_profile", mock_profile),
-        patch("app.ai.rag.document_knowledge_service.store_document_summary", mock_store_summary),
+        patch("app.ai.rag.document_knowledge_service.load_and_chunk_document", side_effect=fake_load),
+        patch("app.ai.rag.document_knowledge_service.ingest_document", side_effect=fake_ingest),
+        patch("app.ai.rag.document_knowledge_service.generate_document_profile", side_effect=fake_profile),
+        patch("app.ai.rag.document_knowledge_service.store_document_summary", side_effect=fake_store_summary),
         patch("app.ai.rag.document_knowledge_service.delete_document_chunks", mock_del_chunks),
         patch("app.ai.rag.document_knowledge_service.delete_document_summary", mock_del_summary),
     ):
@@ -58,105 +76,36 @@ async def test_process_document_knowledge_success_does_not_trigger_cleanup():
         )
 
     assert result == expected_profile
-    mock_store_summary.assert_awaited_once_with(
-        document_id=doc_id,
-        conversation_id=convo_id,
-        user_id=user_id,
-        filename="test.pdf",
-        document_profile=expected_profile,
-    )
+    assert events == [
+        "load",
+        "ingest.start",
+        "ingest.done",
+        "profile.start",
+        "profile.done",
+        "summary.store",
+    ]
     mock_del_chunks.assert_not_awaited()
     mock_del_summary.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_cleanup_waits_for_ingestion_to_settle_when_profile_fails_first():
+async def test_ingestion_failure_skips_profile_and_cleans_up_partial_chunks():
     doc_id = uuid.uuid4()
     convo_id = uuid.uuid4()
     user_id = uuid.uuid4()
     chunks = _make_sample_chunks(doc_id, convo_id, user_id)
-    events: list[str] = []
-    profile_failed = asyncio.Event()
-    original_error = RuntimeError("reducer made no progress")
-
-    async def slow_ingest(_chunks):
-        await profile_failed.wait()
-        await asyncio.sleep(0.02)
-        events.append("ingest.finished")
-
-    async def failing_profile(_chunks):
-        events.append("profile.failed")
-        profile_failed.set()
-        raise original_error
-
-    async def fake_delete_chunks(target_id):
-        assert target_id == doc_id
-        events.append("cleanup.chunks")
-
-    async def fake_delete_summary(target_id):
-        assert target_id == doc_id
-        events.append("cleanup.summary")
-
-    mock_store_summary = AsyncMock()
-    service = DocumentKnowledgeService()
-
-    with (
-        patch("app.ai.rag.document_knowledge_service.load_and_chunk_document", AsyncMock(return_value=chunks)),
-        patch("app.ai.rag.document_knowledge_service.ingest_document", side_effect=slow_ingest),
-        patch("app.ai.rag.document_knowledge_service.generate_document_profile", side_effect=failing_profile),
-        patch("app.ai.rag.document_knowledge_service.store_document_summary", mock_store_summary),
-        patch("app.ai.rag.document_knowledge_service.delete_document_chunks", side_effect=fake_delete_chunks),
-        patch("app.ai.rag.document_knowledge_service.delete_document_summary", side_effect=fake_delete_summary),
-    ):
-        with pytest.raises(RuntimeError, match="reducer made no progress") as exc_info:
-            await service.process_document_knowledge(
-                document_id=doc_id,
-                conversation_id=convo_id,
-                user_id=user_id,
-                filename="test.pdf",
-                file_path="/tmp/test.pdf",
-            )
-
-    assert exc_info.value is original_error
-    assert events == [
-        "profile.failed",
-        "ingest.finished",
-        "cleanup.chunks",
-        "cleanup.summary",
-    ]
-    mock_store_summary.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_cleanup_runs_when_profile_succeeds_and_ingestion_fails():
-    doc_id = uuid.uuid4()
-    convo_id = uuid.uuid4()
-    user_id = uuid.uuid4()
-    chunks = _make_sample_chunks(doc_id, convo_id, user_id)
-    events: list[str] = []
-    ingest_failed = asyncio.Event()
     original_error = RuntimeError("chunk upsert failed")
 
-    async def failing_ingest(_chunks):
-        events.append("ingest.failed")
-        ingest_failed.set()
-        raise original_error
-
-    async def slow_profile(_chunks):
-        await ingest_failed.wait()
-        await asyncio.sleep(0.02)
-        events.append("profile.finished")
-        return DocumentProfile(summary="Summary", topics=["Topic A"])
-
-    mock_del_chunks = AsyncMock(side_effect=lambda _id: events.append("cleanup.chunks"))
-    mock_del_summary = AsyncMock(side_effect=lambda _id: events.append("cleanup.summary"))
+    mock_profile = AsyncMock()
     mock_store_summary = AsyncMock()
+    mock_del_chunks = AsyncMock()
+    mock_del_summary = AsyncMock()
     service = DocumentKnowledgeService()
 
     with (
         patch("app.ai.rag.document_knowledge_service.load_and_chunk_document", AsyncMock(return_value=chunks)),
-        patch("app.ai.rag.document_knowledge_service.ingest_document", side_effect=failing_ingest),
-        patch("app.ai.rag.document_knowledge_service.generate_document_profile", side_effect=slow_profile),
+        patch("app.ai.rag.document_knowledge_service.ingest_document", AsyncMock(side_effect=original_error)),
+        patch("app.ai.rag.document_knowledge_service.generate_document_profile", mock_profile),
         patch("app.ai.rag.document_knowledge_service.store_document_summary", mock_store_summary),
         patch("app.ai.rag.document_knowledge_service.delete_document_chunks", mock_del_chunks),
         patch("app.ai.rag.document_knowledge_service.delete_document_summary", mock_del_summary),
@@ -171,9 +120,54 @@ async def test_cleanup_runs_when_profile_succeeds_and_ingestion_fails():
             )
 
     assert exc_info.value is original_error
+    mock_profile.assert_not_awaited()
+    mock_store_summary.assert_not_awaited()
+    mock_del_chunks.assert_awaited_once_with(doc_id)
+    mock_del_summary.assert_awaited_once_with(doc_id)
+
+
+@pytest.mark.asyncio
+async def test_profile_failure_after_ingestion_cleans_up_written_chunks():
+    doc_id = uuid.uuid4()
+    convo_id = uuid.uuid4()
+    user_id = uuid.uuid4()
+    chunks = _make_sample_chunks(doc_id, convo_id, user_id)
+    events: list[str] = []
+    original_error = RuntimeError("reducer made no progress")
+
+    async def fake_ingest(_chunks):
+        events.append("ingest.done")
+
+    async def failing_profile(_chunks):
+        events.append("profile.failed")
+        raise original_error
+
+    mock_del_chunks = AsyncMock(side_effect=lambda _id: events.append("cleanup.chunks"))
+    mock_del_summary = AsyncMock(side_effect=lambda _id: events.append("cleanup.summary"))
+    mock_store_summary = AsyncMock()
+    service = DocumentKnowledgeService()
+
+    with (
+        patch("app.ai.rag.document_knowledge_service.load_and_chunk_document", AsyncMock(return_value=chunks)),
+        patch("app.ai.rag.document_knowledge_service.ingest_document", side_effect=fake_ingest),
+        patch("app.ai.rag.document_knowledge_service.generate_document_profile", side_effect=failing_profile),
+        patch("app.ai.rag.document_knowledge_service.store_document_summary", mock_store_summary),
+        patch("app.ai.rag.document_knowledge_service.delete_document_chunks", mock_del_chunks),
+        patch("app.ai.rag.document_knowledge_service.delete_document_summary", mock_del_summary),
+    ):
+        with pytest.raises(RuntimeError, match="reducer made no progress") as exc_info:
+            await service.process_document_knowledge(
+                document_id=doc_id,
+                conversation_id=convo_id,
+                user_id=user_id,
+                filename="test.pdf",
+                file_path="/tmp/test.pdf",
+            )
+
+    assert exc_info.value is original_error
     assert events == [
-        "ingest.failed",
-        "profile.finished",
+        "ingest.done",
+        "profile.failed",
         "cleanup.chunks",
         "cleanup.summary",
     ]
@@ -261,6 +255,122 @@ async def test_cleanup_failure_logs_error_and_preserves_original_exception():
 
     assert exc_info.value is original_error
     bound_logger.exception.assert_called_once_with("knowledge_pipeline.failure_cleanup.failed")
+
+
+@pytest.mark.asyncio
+async def test_cancellation_during_ingestion_cleans_up_after_unwind_and_propagates():
+    doc_id = uuid.uuid4()
+    convo_id = uuid.uuid4()
+    user_id = uuid.uuid4()
+    chunks = _make_sample_chunks(doc_id, convo_id, user_id)
+    events: list[str] = []
+    ingest_started = asyncio.Event()
+
+    async def cancellable_ingest(_chunks):
+        events.append("ingest.started")
+        ingest_started.set()
+        try:
+            await asyncio.sleep(10)
+        finally:
+            events.append("ingest.unwound")
+
+    mock_profile = AsyncMock()
+    mock_del_chunks = AsyncMock(side_effect=lambda _id: events.append("cleanup.chunks"))
+    mock_del_summary = AsyncMock(side_effect=lambda _id: events.append("cleanup.summary"))
+    service = DocumentKnowledgeService()
+
+    with (
+        patch("app.ai.rag.document_knowledge_service.load_and_chunk_document", AsyncMock(return_value=chunks)),
+        patch("app.ai.rag.document_knowledge_service.ingest_document", side_effect=cancellable_ingest),
+        patch("app.ai.rag.document_knowledge_service.generate_document_profile", mock_profile),
+        patch("app.ai.rag.document_knowledge_service.store_document_summary", AsyncMock()),
+        patch("app.ai.rag.document_knowledge_service.delete_document_chunks", mock_del_chunks),
+        patch("app.ai.rag.document_knowledge_service.delete_document_summary", mock_del_summary),
+    ):
+        task = asyncio.create_task(
+            service.process_document_knowledge(
+                document_id=doc_id,
+                conversation_id=convo_id,
+                user_id=user_id,
+                filename="test.pdf",
+                file_path="/tmp/test.pdf",
+            )
+        )
+        await ingest_started.wait()
+        task.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    assert task.cancelled()
+    assert events == [
+        "ingest.started",
+        "ingest.unwound",
+        "cleanup.chunks",
+        "cleanup.summary",
+    ]
+    mock_profile.assert_not_awaited()
+    mock_del_chunks.assert_awaited_once_with(doc_id)
+    mock_del_summary.assert_awaited_once_with(doc_id)
+
+
+@pytest.mark.asyncio
+async def test_cancellation_during_profile_generation_cleans_up_and_propagates():
+    doc_id = uuid.uuid4()
+    convo_id = uuid.uuid4()
+    user_id = uuid.uuid4()
+    chunks = _make_sample_chunks(doc_id, convo_id, user_id)
+    events: list[str] = []
+    profile_started = asyncio.Event()
+
+    async def fast_ingest(_chunks):
+        events.append("ingest.done")
+
+    async def cancellable_profile(_chunks):
+        events.append("profile.started")
+        profile_started.set()
+        try:
+            await asyncio.sleep(10)
+        finally:
+            events.append("profile.unwound")
+
+    mock_del_chunks = AsyncMock(side_effect=lambda _id: events.append("cleanup.chunks"))
+    mock_del_summary = AsyncMock(side_effect=lambda _id: events.append("cleanup.summary"))
+    service = DocumentKnowledgeService()
+
+    with (
+        patch("app.ai.rag.document_knowledge_service.load_and_chunk_document", AsyncMock(return_value=chunks)),
+        patch("app.ai.rag.document_knowledge_service.ingest_document", side_effect=fast_ingest),
+        patch("app.ai.rag.document_knowledge_service.generate_document_profile", side_effect=cancellable_profile),
+        patch("app.ai.rag.document_knowledge_service.store_document_summary", AsyncMock()),
+        patch("app.ai.rag.document_knowledge_service.delete_document_chunks", mock_del_chunks),
+        patch("app.ai.rag.document_knowledge_service.delete_document_summary", mock_del_summary),
+    ):
+        task = asyncio.create_task(
+            service.process_document_knowledge(
+                document_id=doc_id,
+                conversation_id=convo_id,
+                user_id=user_id,
+                filename="test.pdf",
+                file_path="/tmp/test.pdf",
+            )
+        )
+        await profile_started.wait()
+        task.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    assert task.cancelled()
+    assert events == [
+        "ingest.done",
+        "profile.started",
+        "profile.unwound",
+        "cleanup.chunks",
+        "cleanup.summary",
+    ]
+    mock_del_chunks.assert_awaited_once_with(doc_id)
+    mock_del_summary.assert_awaited_once_with(doc_id)
 
 
 @pytest.mark.asyncio

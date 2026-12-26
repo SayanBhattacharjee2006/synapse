@@ -12,21 +12,39 @@ from app.core.logging import logger
 def build_chunk_points(
     text_chunks: list[LangchainDocument],
     dense_vectors: list[list[float]],
+    start_index: int = 0,
 ) -> list[models.PointStruct]:
-    """Create dense-only Qdrant PointStruct instances for document chunks."""
-    return [
-        models.PointStruct(
-            id=str(uuid.uuid4()),
-            vector={
-                "dense": dense_vectors[i],
-            },
-            payload={
-                "page_content": text_chunks[i].page_content,
-                **text_chunks[i].metadata,
-            },
+    """Create dense-only Qdrant PointStruct instances with deterministic chunk IDs."""
+    if len(dense_vectors) != len(text_chunks):
+        raise ValueError(
+            f"Embedding count mismatch: expected {len(text_chunks)} dense vectors, "
+            f"got {len(dense_vectors)}"
         )
-        for i in range(len(text_chunks))
-    ]
+
+    points: list[models.PointStruct] = []
+    for offset, (chunk, dense_vector) in enumerate(
+        zip(text_chunks, dense_vectors)
+    ):
+        chunk_index = start_index + offset
+        document_id = (chunk.metadata or {}).get("document_id")
+        point_id = (
+            str(uuid.uuid5(uuid.NAMESPACE_URL, f"{document_id}:chunk:{chunk_index}"))
+            if document_id
+            else str(uuid.uuid4())
+        )
+        points.append(
+            models.PointStruct(
+                id=point_id,
+                vector={
+                    "dense": dense_vector,
+                },
+                payload={
+                    "page_content": chunk.page_content,
+                    **chunk.metadata,
+                },
+            )
+        )
+    return points
 
 
 async def upsert_document_chunks(
