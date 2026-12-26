@@ -160,6 +160,22 @@ async def execute_reducer_stage(
                 lambda x: x.summary,
                 threshold=effective_threshold,
             )
+            # If even the prompt budget leaves only singletons, fine-split across
+            # summary boundaries so adjacent pieces can merge within budget.
+            if all(len(group) == 1 for group in summarised_groups):
+                fine_split_tokens = max(
+                    1, min(threshold, max_reducer_input_tokens // 4)
+                )
+                working_list = _split_oversized_summaries(
+                    working_list,
+                    max_single_tokens=fine_split_tokens,
+                    split_trigger_tokens=fine_split_tokens,
+                )
+                summarised_groups = group_by_tokens(
+                    working_list,
+                    lambda x: x.summary,
+                    threshold=effective_threshold,
+                )
 
         group_sizes = [len(group) for group in summarised_groups]
         group_token_counts = [

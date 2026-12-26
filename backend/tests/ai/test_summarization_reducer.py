@@ -161,3 +161,71 @@ async def test_reducer_raises_when_max_rounds_exceeded():
     ):
         with pytest.raises(RuntimeError, match="maximum reduction rounds"):
             await execute_reducer_stage([s1, s2, s3, s4])
+
+
+@pytest.mark.asyncio
+async def test_reducer_recovers_from_post_fallback_singleton_deadlock():
+    # Each item stays <= 100 (MAX_REDUCER_INPUT_TOKENS), exceeds 40 (threshold),
+    # and their sum (~125) exceeds 100 so even the 100-token fallback produces singletons.
+    s1 = IntermediateSummary(summary=_make_text_with_tokens(65, "alpha"))
+    s2 = IntermediateSummary(summary=_make_text_with_tokens(60, "beta"))
+    assert 50 < get_token_count(s1.summary) <= 100
+    assert 50 < get_token_count(s2.summary) <= 100
+    assert get_token_count(s1.summary) + get_token_count(s2.summary) > 100
+
+    seen_calls: list[tuple[int, int]] = []
+
+    async def fake_intermediate(group):
+        total_tokens = sum(get_token_count(item.summary) for item in group)
+        seen_calls.append((len(group), total_tokens))
+        assert total_tokens <= 100
+        # Singletons do not compress; only multi-item cross-boundary groups condense.
+        if len(group) == 1:
+            return group[0]
+        return IntermediateSummary(
+            summary=_make_text_with_tokens(max(20, total_tokens // 2), "merged")
+        )
+
+    expected_profile = DocumentProfile(summary="Recovered profile", topics=["Recovery"])
+    mock_final = AsyncMock(return_value=expected_profile)
+
+    with (
+        patch("app.ai.rag.summarization.service.settings.INTERMEDIATE_SUMMARY_THRESOLD", 40),
+        patch("app.ai.rag.summarization.service.settings.MAX_REDUCER_INPUT_TOKENS", 100),
+        patch("app.ai.rag.summarization.service.intermediate_reducer", side_effect=fake_intermediate),
+        patch("app.ai.rag.summarization.service.final_reducer", mock_final),
+    ):
+        result = await execute_reducer_stage([s1, s2])
+
+    assert result == expected_profile
+    assert seen_calls
+    assert all(group_size >= 2 for group_size, _ in seen_calls)
+    mock_final.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_reducer_non_shrinking_post_fallback_deadlock_raises_no_progress():
+    # Genuinely non-shrinking summaries that return the same total tokens even after
+    # boundary-crossing fine splits must still fail fast with "made no progress".
+    s1 = IntermediateSummary(summary=_make_text_with_tokens(55, "alpha"))
+    s2 = IntermediateSummary(summary=_make_text_with_tokens(55, "beta"))
+    assert 40 < get_token_count(s1.summary) <= 80
+    assert 40 < get_token_count(s2.summary) <= 80
+    assert get_token_count(s1.summary) + get_token_count(s2.summary) > 80
+
+    async def non_shrinking_intermediate(group):
+        total_tokens = sum(get_token_count(item.summary) for item in group)
+        return IntermediateSummary(
+            summary=_make_text_with_tokens(total_tokens, "echo")
+        )
+
+    with (
+        patch("app.ai.rag.summarization.service.settings.INTERMEDIATE_SUMMARY_THRESOLD", 40),
+        patch("app.ai.rag.summarization.service.settings.MAX_REDUCER_INPUT_TOKENS", 80),
+        patch(
+            "app.ai.rag.summarization.service.intermediate_reducer",
+            side_effect=non_shrinking_intermediate,
+        ),
+    ):
+        with pytest.raises(RuntimeError, match="made no progress"):
+            await execute_reducer_stage([s1, s2])

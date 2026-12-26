@@ -41,20 +41,37 @@ class DocumentKnowledgeService:
             filename=filename,
         )
 
-        # Ingest text chunks and generate algorithmic summary profile concurrently
-        _, doc_profile = await asyncio.gather(
-            ingest_document(text_chunks),
-            generate_document_profile(text_chunks),
-        )
+        try:
+            # Wait for both concurrent branches to settle before cleanup so an
+            # in-flight ingestion cannot write chunks after deletion runs.
+            ingest_result, profile_result = await asyncio.gather(
+                ingest_document(text_chunks),
+                generate_document_profile(text_chunks),
+                return_exceptions=True,
+            )
 
-        # Store summary vector embedding in Qdrant summary collection
-        await store_document_summary(
-            document_id=document_id,
-            conversation_id=conversation_id,
-            user_id=user_id,
-            filename=filename,
-            document_profile=doc_profile,
-        )
+            for result in (ingest_result, profile_result):
+                if isinstance(result, BaseException):
+                    raise result
+
+            doc_profile = profile_result
+
+            # Store summary vector embedding in Qdrant summary collection
+            await store_document_summary(
+                document_id=document_id,
+                conversation_id=conversation_id,
+                user_id=user_id,
+                filename=filename,
+                document_profile=doc_profile,
+            )
+        except Exception:
+            try:
+                await self.delete_document_knowledge(document_id)
+            except Exception:
+                logger.bind(document_id=str(document_id)).exception(
+                    "knowledge_pipeline.failure_cleanup.failed"
+                )
+            raise
 
         logger.bind(
             document_id=str(document_id),

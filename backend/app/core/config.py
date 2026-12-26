@@ -1,5 +1,5 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import PostgresDsn, model_validator
+from pydantic import Field, PostgresDsn, field_validator, model_validator
 
 class Settings(BaseSettings):
   
@@ -47,6 +47,16 @@ class Settings(BaseSettings):
     INTERMEDIATE_SUMMARY_THRESOLD:int
     MAX_SUMMARY_REDUCTION_ROUNDS: int = 15
     MAX_REDUCER_INPUT_TOKENS: int = 12000
+    MAX_CONCURRENT_DOCUMENT_PROCESSING: int = Field(default=1, ge=1)
+
+    @field_validator("MAX_CONCURRENT_DOCUMENT_PROCESSING", mode="before")
+    @classmethod
+    def validate_concurrency_not_bool(cls, value):
+        if isinstance(value, bool):
+            raise ValueError(
+                "MAX_CONCURRENT_DOCUMENT_PROCESSING must be a positive integer, not a boolean"
+            )
+        return value
 
     SENTRY_DSN: str | None = None
     SENTRY_ENVIRONMENT: str = "development"

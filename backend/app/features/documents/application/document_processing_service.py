@@ -31,7 +31,9 @@ class DocumentProcessingService:
         self._uow_factory = uow_factory
         self._storage = storage
         self._knowledge_pipeline = knowledge_pipeline
-        self._semaphore = semaphore or asyncio.Semaphore(3)
+        self._semaphore = (
+            semaphore if semaphore is not None else asyncio.Semaphore(1)
+        )
 
     async def process_document_by_id(self, document_id: uuid.UUID) -> None:
         """Process document using an independent database session with concurrency limiting."""

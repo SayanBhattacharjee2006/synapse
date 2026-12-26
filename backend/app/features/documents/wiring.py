@@ -49,10 +49,9 @@ _processing_semaphore: asyncio.Semaphore | None = None
 def get_processing_semaphore() -> asyncio.Semaphore:
     global _processing_semaphore
     if _processing_semaphore is None:
-        concurrency_limit = getattr(
-            settings, "MAX_CONCURRENT_DOCUMENT_PROCESSING", 3
+        _processing_semaphore = asyncio.Semaphore(
+            settings.MAX_CONCURRENT_DOCUMENT_PROCESSING
         )
-        _processing_semaphore = asyncio.Semaphore(concurrency_limit)
     return _processing_semaphore
 
 
