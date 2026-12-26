@@ -1,10 +1,9 @@
-import asyncio
 from typing import Any
 import uuid
 
 from qdrant_client import models
 
-from app.ai.rag.embeddings import embed_sparse_query, get_dense_embeddings
+from app.ai.rag.embeddings import get_dense_embeddings
 from app.ai.rag.summarization.formatter import format_document_profile
 from app.contracts.document_profile import DocumentProfile
 from app.ai.rag.vector_store.client import client
@@ -45,9 +44,8 @@ async def store_document_summary(
 
     formatted_document_profile = format_document_profile(profile)
 
-    dense_vector, sparse_vector = await asyncio.gather(
-        get_dense_embeddings().aembed_query(formatted_document_profile),
-        asyncio.to_thread(embed_sparse_query, formatted_document_profile),
+    dense_vector = await get_dense_embeddings().aembed_query(
+        formatted_document_profile
     )
 
     await client.upsert(
@@ -57,10 +55,6 @@ async def store_document_summary(
                 id=str(doc_id),
                 vector={
                     "dense": dense_vector,
-                    "sparse": models.SparseVector(
-                        indices=sparse_vector.indices.tolist(),
-                        values=sparse_vector.values.tolist(),
-                    ),
                 },
                 payload={
                     "document_id": str(doc_id),
@@ -92,11 +86,11 @@ async def delete_document_summary(document_id: uuid.UUID) -> None:
 
 async def query_document_summaries(
     dense_vector: list[float],
-    sparse_vector: Any,
+    query_text: str,
     conversation_id: str,
     limit: int = 5,
 ) -> Any:
-    """Execute hybrid vector search across document summaries with RRF fusion."""
+    """Execute hybrid search across document summaries (Dense + native BM25 + RRF)."""
     query_filter = models.Filter(
         must=[
             models.FieldCondition(
@@ -116,16 +110,13 @@ async def query_document_summaries(
                 filter=query_filter,
             ),
             models.Prefetch(
-                query=models.SparseVector(
-                    indices=sparse_vector.indices.tolist(),
-                    values=sparse_vector.values.tolist(),
-                ),
-                using="sparse",
+                query=models.TextQuery(text=query_text),
+                using="summary",
                 limit=20,
                 filter=query_filter,
             ),
         ],
-        query=models.FusionQuery(fusion=models.Fusion.RRF),
+        query=models.RrfQuery(rrf=models.Rrf(k=2, weights=[1.0, 1.0])),
         query_filter=query_filter,
         with_payload=True,
         limit=limit,

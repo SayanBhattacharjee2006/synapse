@@ -1,46 +1,41 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
+import sys
 import pytest
 
 from app.ai.rag import embeddings
 from app.core.config import settings
 
 
-def test_fastembed_models_pass_configured_onnx_threads_and_stay_cached():
-    embeddings.get_sparse_embeddings.cache_clear()
-    embeddings.get_late_interaction_embeddings.cache_clear()
+def test_embeddings_module_has_no_fastembed_or_onnx_dependency():
+    assert not hasattr(embeddings, "get_sparse_embeddings")
+    assert not hasattr(embeddings, "get_late_interaction_embeddings")
+    assert not hasattr(embeddings, "embed_sparse_documents")
+    assert not hasattr(embeddings, "embed_sparse_query")
+    assert not hasattr(embeddings, "embed_late_interaction_documents")
+    assert not hasattr(embeddings, "embed_late_interaction_query")
+    assert not hasattr(settings, "FASTEMBED_ONNX_THREADS")
+    assert "fastembed" not in sys.modules
+    assert "onnxruntime" not in sys.modules
 
-    mock_sparse_cls = MagicMock(return_value=object())
-    mock_late_cls = MagicMock(return_value=object())
+
+def test_dense_embeddings_instance_is_cached():
+    embeddings.get_dense_embeddings.cache_clear()
+    mock_openai_cls = MagicMock(return_value=object())
 
     try:
-        with (
-            patch.object(embeddings, "SparseTextEmbedding", mock_sparse_cls),
-            patch.object(embeddings, "LateInteractionTextEmbedding", mock_late_cls),
-            patch.object(settings, "FASTEMBED_ONNX_THREADS", 2),
-        ):
-            s1 = embeddings.get_sparse_embeddings()
-            s2 = embeddings.get_sparse_embeddings()
-            l1 = embeddings.get_late_interaction_embeddings()
-            l2 = embeddings.get_late_interaction_embeddings()
+        with patch.object(embeddings, "OpenAIEmbeddings", mock_openai_cls):
+            d1 = embeddings.get_dense_embeddings()
+            d2 = embeddings.get_dense_embeddings()
 
-        assert s1 is s2
-        assert l1 is l2
-        mock_sparse_cls.assert_called_once_with(
-            model_name="qdrant/bm25",
-            threads=2,
-        )
-        mock_late_cls.assert_called_once_with(
-            model_name="answerdotai/answerai-colbert-small-v1",
-            threads=2,
-        )
+        assert d1 is d2
+        mock_openai_cls.assert_called_once_with(model="text-embedding-3-small")
     finally:
-        embeddings.get_sparse_embeddings.cache_clear()
-        embeddings.get_late_interaction_embeddings.cache_clear()
+        embeddings.get_dense_embeddings.cache_clear()
 
 
 @pytest.mark.asyncio
-async def test_embed_chunks_in_batches_logs_timing_and_preserves_outputs():
+async def test_embed_chunks_in_batches_returns_dense_vectors_and_logs_timing():
     mock_dense = SimpleNamespace(
         aembed_documents=AsyncMock(return_value=[[0.1, 0.2], [0.3, 0.4]])
     )
@@ -53,30 +48,17 @@ async def test_embed_chunks_in_batches_logs_timing_and_preserves_outputs():
 
     with (
         patch.object(embeddings, "get_dense_embeddings", return_value=mock_dense),
-        patch.object(embeddings, "embed_sparse_documents", return_value=["sp1", "sp2"]),
-        patch.object(
-            embeddings,
-            "embed_late_interaction_documents",
-            return_value=["li1", "li2"],
-        ),
         patch.object(embeddings, "logger", _FakeLogger()),
     ):
-        dense, sparse, multi = await embeddings.embed_chunks_in_batches(["c1", "c2"], batch_size=32)
+        dense = await embeddings.embed_chunks_in_batches(["c1", "c2"], batch_size=32)
 
     assert dense == [[0.1, 0.2], [0.3, 0.4]]
-    assert sparse == ["sp1", "sp2"]
-    assert multi == ["li1", "li2"]
 
     model_logs = [r for r in bound_records if "embedding_type" in r]
-    assert [r["embedding_type"] for r in model_logs] == ["dense", "sparse", "late_interaction"]
-    assert [r["model_name"] for r in model_logs] == [
-        "text-embedding-3-small",
-        "qdrant/bm25",
-        "answerdotai/answerai-colbert-small-v1",
-    ]
-    for entry in model_logs:
-        assert entry["batch_number"] == 1
-        assert entry["chunk_count"] == 2
-        assert entry["onnx_threads"] == settings.FASTEMBED_ONNX_THREADS
-        assert isinstance(entry["duration_ms"], float)
-        assert entry["duration_ms"] >= 0.0
+    assert len(model_logs) == 1
+    assert model_logs[0]["embedding_type"] == "dense"
+    assert model_logs[0]["model_name"] == "text-embedding-3-small"
+    assert model_logs[0]["batch_number"] == 1
+    assert model_logs[0]["chunk_count"] == 2
+    assert isinstance(model_logs[0]["duration_ms"], float)
+    assert model_logs[0]["duration_ms"] >= 0.0

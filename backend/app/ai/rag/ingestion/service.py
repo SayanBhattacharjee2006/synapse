@@ -62,18 +62,14 @@ async def load_and_chunk_document(
 
 
 async def ingest_document(text_chunks: list[LangchainDocument]) -> None:
-    """Generate dense, sparse and late-interaction embeddings and index chunks into Qdrant."""
+    """Generate dense embeddings and index chunks into Qdrant."""
     texts = [chunk.page_content for chunk in text_chunks]
 
-    dense_vectors, sparse_vectors, multi_vectors = (
-        await embed_chunks_in_batches(texts, 32)
-    )
+    dense_vectors = await embed_chunks_in_batches(texts, 32)
 
     points = build_chunk_points(
         text_chunks=text_chunks,
         dense_vectors=dense_vectors,
-        sparse_vectors=sparse_vectors,
-        multi_vectors=multi_vectors,
     )
 
     await upsert_document_chunks(points=points, batch_size=25)

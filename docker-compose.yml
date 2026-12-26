@@ -35,7 +35,7 @@ services:
         condition: service_healthy
 
   qdrant:
-    image: qdrant/qdrant:latest
+    image: qdrant/qdrant:v1.21.0
     restart: always
     container_name: synapse_qdrant
     ports:

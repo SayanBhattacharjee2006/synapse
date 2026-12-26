@@ -12,20 +12,13 @@ from app.core.logging import logger
 def build_chunk_points(
     text_chunks: list[LangchainDocument],
     dense_vectors: list[list[float]],
-    sparse_vectors: list[Any],
-    multi_vectors: list[Any],
 ) -> list[models.PointStruct]:
-    """Create Qdrant PointStruct instances for document chunks."""
+    """Create dense-only Qdrant PointStruct instances for document chunks."""
     return [
         models.PointStruct(
             id=str(uuid.uuid4()),
             vector={
                 "dense": dense_vectors[i],
-                "sparse": models.SparseVector(
-                    indices=sparse_vectors[i].indices.tolist(),
-                    values=sparse_vectors[i].values.tolist(),
-                ),
-                "multi": multi_vectors[i].tolist(),
             },
             payload={
                 "page_content": text_chunks[i].page_content,
@@ -76,13 +69,12 @@ async def delete_document_chunks(document_id: uuid.UUID) -> None:
 
 async def query_document_chunks(
     dense_vector: list[float],
-    sparse_vector: Any,
-    multi_vector: Any,
+    query_text: str,
     document_ids: list[str] | None,
     conversation_id: str,
     limit: int = 5,
 ) -> Any:
-    """Execute hybrid vector search across document chunks with prefetch and late-interaction reranking."""
+    """Execute hybrid search across document chunks (Dense + native BM25 + RRF)."""
     if document_ids:
         query_filter = models.Filter(
             must=[
@@ -112,17 +104,13 @@ async def query_document_chunks(
                 filter=query_filter,
             ),
             models.Prefetch(
-                query=models.SparseVector(
-                    indices=sparse_vector.indices.tolist(),
-                    values=sparse_vector.values.tolist(),
-                ),
-                using="sparse",
+                query=models.TextQuery(text=query_text),
+                using="page_content",
                 limit=20,
                 filter=query_filter,
             ),
         ],
-        query=multi_vector.tolist(),
-        using="multi",
+        query=models.RrfQuery(rrf=models.Rrf(k=2, weights=[1.0, 1.0])),
         query_filter=query_filter,
         with_payload=True,
         limit=limit,
