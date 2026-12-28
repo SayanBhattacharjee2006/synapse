@@ -256,3 +256,116 @@ async def test_retreive_context_accepts_rrf_scores_below_legacy_cutoff_and_empty
 
     assert (ctx2, ok2, sources2) == ("", False, [])
     assert sums == []
+
+
+@pytest.mark.asyncio
+async def test_retrieval_and_summary_embedding_reject_oversized_inputs_before_provider_call():
+    mock_embed = SimpleNamespace(aembed_query=AsyncMock())
+    mock_client = MagicMock()
+    mock_client.upsert = AsyncMock()
+    mock_client.query_points = AsyncMock()
+
+    oversized_query = "🚀" * 2048  # 8192 UTF-8 bytes > 8191
+    bounded_query = "🚀" * 2047  # 8188 UTF-8 bytes <= 8191
+    oversized_profile = DocumentProfile(
+        summary="detailed summary token " * 600,  # > 8191 UTF-8 bytes
+        topics=["oversized"],
+    )
+
+    with (
+        patch("app.ai.rag.retrieval.service.get_dense_embeddings", return_value=mock_embed),
+        patch.object(document_summaries, "get_dense_embeddings", return_value=mock_embed),
+        patch.object(document_summaries, "client", mock_client),
+        patch(
+            "app.ai.rag.retrieval.service.query_document_summaries",
+            AsyncMock(return_value=SimpleNamespace(points=[])),
+        ),
+        patch(
+            "app.ai.rag.retrieval.service.query_document_chunks",
+            AsyncMock(return_value=SimpleNamespace(points=[])),
+        ),
+    ):
+        # 8,188-byte Unicode query passes validation cleanly
+        assert await retrieve_document_summaries(bounded_query, "c1", k=5) == []
+        _, ok_bounded, _ = await retreive_context(bounded_query, [], "c1", k=5)
+        assert ok_bounded is False
+        assert mock_embed.aembed_query.await_count == 2
+
+        with pytest.raises(ValueError, match="exceeds safe byte bound"):
+            await retrieve_document_summaries(oversized_query, "c1", k=5)
+
+        with pytest.raises(ValueError, match="exceeds safe byte bound"):
+            await retreive_context(oversized_query, [], "c1", k=5)
+
+        with pytest.raises(ValueError, match="exceeds safe byte bound"):
+            await document_summaries.store_document_summary(
+                document_id=uuid.uuid4(),
+                conversation_id=uuid.uuid4(),
+                user_id=uuid.uuid4(),
+                filename="huge.pdf",
+                document_profile=oversized_profile,
+            )
+
+    # None of the rejected calls reached aembed_query or Qdrant upsert
+    assert mock_embed.aembed_query.await_count == 2
+    mock_client.upsert.assert_not_awaited()
+    mock_client.query_points.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_oversized_query_in_chat_retrieval_uses_app_error_handling_without_leaking_provider_error():
+    from langchain_core.messages import HumanMessage
+    from app.ai.graph.nodes.document_retrieval import (
+        document_summary_retrieval_node,
+        retreive_context_node,
+    )
+    from app.features.chat.application.chat_service import ChatService
+    from app.features.chat.application.interfaces.chat_engine import ChatEngine
+    from app.features.chat.application.models import ConversationContext
+
+    oversized_query = "oversized prompt " * 800  # > 8191 UTF-8 bytes
+    mock_embed = SimpleNamespace(aembed_query=AsyncMock())
+
+    class _RetrievalEngine(ChatEngine):
+        async def stream_chat(self, conversation_id, user_id, content, has_uploaded_documents):
+            state = {
+                "messages": [HumanMessage(content=content)],
+                "optimized_rag_query": content,
+                "conversation_id": str(conversation_id),
+            }
+            summary_update = await document_summary_retrieval_node(state)
+            state.update(summary_update)
+            await retreive_context_node(state)
+            yield  # pragma: no cover
+
+        async def generate_title(self, content: str) -> str:
+            return "Title"
+
+    convo_id = uuid.uuid4()
+    user_id = uuid.uuid4()
+    fake_ops = SimpleNamespace(
+        get_chat_context=AsyncMock(
+            return_value=ConversationContext(
+                conversation_id=convo_id,
+                user_id=user_id,
+                title="Existing",
+                document_count=1,
+                has_uploaded_documents=True,
+            )
+        ),
+        update_generated_metadata=AsyncMock(),
+    )
+    chat_service = ChatService(chat_engine=_RetrievalEngine(), conversation_ops=fake_ops)
+
+    with patch("app.ai.rag.retrieval.service.get_dense_embeddings", return_value=mock_embed):
+        events = [
+            ev
+            async for ev in chat_service.stream_chat(convo_id, user_id, oversized_query)
+        ]
+
+    mock_embed.aembed_query.assert_not_awaited()
+    assert [ev.event_type for ev in events] == ["error", "done"]
+    assert events[0].data == {
+        "status": "error",
+        "message": "Something went wrong while processing your request.",
+    }

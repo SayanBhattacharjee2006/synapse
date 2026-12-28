@@ -15,7 +15,7 @@ class ConversationOperations(ABC):
     async def set_document_count(
         self, conversation_id: uuid.UUID, user_id: uuid.UUID, count: int
     ) -> None:
-        """Idempotently set the document count for a conversation to an absolute value."""
+        """Set the conversation document count in the active transaction without committing."""
         raise NotImplementedError
 
     @abstractmethod

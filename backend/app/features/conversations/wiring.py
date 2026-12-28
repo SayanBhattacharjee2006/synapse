@@ -5,31 +5,54 @@ from app.core.dependencies import get_db
 from app.features.conversations.application.conversation_service import (
     ConversationService,
 )
-from app.features.conversations.application.interfaces.unit_of_work import (
-    ConversationsUnitOfWork,
+from app.features.conversations.application.interfaces.conversation_repository import (
+    ConversationRepository,
+)
+from app.features.conversations.application.interfaces.message_repository import (
+    MessageRepository,
 )
 from app.features.conversations.application.message_service import (
     MessageService,
 )
-from app.features.conversations.infrastructure.persistence.sqlalchemy_unit_of_work import (
-    SQLAlchemyConversationsUnitOfWork,
+from app.features.conversations.infrastructure.persistence.sqlalchemy_conversation_repository import (
+    SQLAlchemyConversationRepository,
+)
+from app.features.conversations.infrastructure.persistence.sqlalchemy_message_repository import (
+    SQLAlchemyMessageRepository,
 )
 
 
-def get_conversations_uow(
+def get_conversation_repository(
     session: AsyncSession = Depends(get_db),
-) -> ConversationsUnitOfWork:
-    return SQLAlchemyConversationsUnitOfWork(session)
+) -> ConversationRepository:
+    return SQLAlchemyConversationRepository(session)
+
+
+def get_message_repository(
+    session: AsyncSession = Depends(get_db),
+) -> MessageRepository:
+    return SQLAlchemyMessageRepository(session)
 
 
 def get_conversation_service(
-    uow: ConversationsUnitOfWork = Depends(get_conversations_uow),
+    session: AsyncSession = Depends(get_db),
+    conv_repo: ConversationRepository = Depends(get_conversation_repository),
+    msg_repo: MessageRepository = Depends(get_message_repository),
 ) -> ConversationService:
-    return ConversationService(uow=uow)
+    return ConversationService(
+        session=session,
+        conv_repo=conv_repo,
+        msg_repo=msg_repo,
+    )
 
 
 def get_message_service(
-    uow: ConversationsUnitOfWork = Depends(get_conversations_uow),
+    session: AsyncSession = Depends(get_db),
+    conv_repo: ConversationRepository = Depends(get_conversation_repository),
+    msg_repo: MessageRepository = Depends(get_message_repository),
 ) -> MessageService:
-    return MessageService(uow=uow)
-
+    return MessageService(
+        session=session,
+        conv_repo=conv_repo,
+        msg_repo=msg_repo,
+    )

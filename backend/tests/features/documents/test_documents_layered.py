@@ -12,9 +12,10 @@ from botocore.exceptions import ClientError
 from fastapi import FastAPI, HTTPException, status
 from httpx import ASGITransport, AsyncClient
 
-from app.ai.rag.summarization.schemas import DocumentProfile
+from app.contracts.document_profile import DocumentProfile
 from app.core.config import settings
 from app.core.database import Base
+from sqlalchemy.ext.asyncio import AsyncSession
 from app.features.auth.infrastructure.persistence.models import User
 from app.features.auth.presentation.dependencies import get_current_user
 from app.features.documents.application.document_processing_service import (
@@ -43,15 +44,9 @@ from app.features.documents.application.interfaces.document_repository import (
 from app.features.documents.application.interfaces.object_storage import (
     ObjectStorage,
 )
-from app.features.documents.application.interfaces.unit_of_work import (
-    DocumentUnitOfWork,
-)
 from app.features.documents.infrastructure.persistence.models import Document
 from app.features.documents.infrastructure.persistence.sqlalchemy_document_repository import (
     SQLAlchemyDocumentRepository,
-)
-from app.features.documents.infrastructure.persistence.sqlalchemy_unit_of_work import (
-    SQLAlchemyDocumentUnitOfWork,
 )
 from app.features.documents.infrastructure.storage.s3_storage_adapter import (
     S3StorageAdapter,
@@ -268,28 +263,39 @@ class FakeDocumentRepository(DocumentRepository):
             doc.summary_generated_at = generated_at or datetime.now(timezone.utc)
 
 
-class FakeDocumentUnitOfWork(DocumentUnitOfWork):
+class _FakeBeginTransaction:
+    def __init__(self, session) -> None:
+        self._session = session
 
-    def __init__(self, repo: FakeDocumentRepository) -> None:
-        self.documents = repo
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, *_exc):
+        if exc_type is not None:
+            self._session.rolled_back = True
+        else:
+            self._session.committed = True
+        return False
+
+
+class _FakeAsyncSession:
+    def __init__(self, active_tracker: list | None = None) -> None:
+        self._active_tracker = active_tracker
         self.committed = False
         self.rolled_back = False
 
-    async def __aenter__(self) -> "FakeDocumentUnitOfWork":
+    def begin(self):
+        return _FakeBeginTransaction(self)
+
+    async def __aenter__(self):
+        if self._active_tracker is not None:
+            self._active_tracker.append(self)
         return self
 
-    async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
-        if exc_type is not None:
-            await self.rollback()
-
-    async def commit(self) -> None:
-        self.committed = True
-
-    async def rollback(self) -> None:
-        self.rolled_back = True
-
-    async def refresh(self, instance: object) -> None:
-        pass
+    async def __aexit__(self, *_exc):
+        if self._active_tracker is not None:
+            self._active_tracker.pop()
+        return False
 
 
 class FakeObjectStorage(ObjectStorage):
@@ -401,7 +407,7 @@ class FakeDocumentKnowledgePipeline(DocumentKnowledgePipeline):
 async def test_01_qdrant_chunk_deletion_failure_preserves_record_for_retry():
     """1. Qdrant chunk deletion failure propagates and preserves DB row with is_deleted=True."""
     repo = FakeDocumentRepository()
-    uow = FakeDocumentUnitOfWork(repo)
+    session = AsyncMock(spec=AsyncSession)
     storage = FakeObjectStorage()
     conv_ops = FakeConversationOperations()
     knowledge = FakeDocumentKnowledgePipeline()
@@ -418,22 +424,23 @@ async def test_01_qdrant_chunk_deletion_failure_preserves_record_for_retry():
     )
     await repo.create(doc)
 
-    service = DocumentService(uow, storage, conv_ops, knowledge)
+    service = DocumentService(session, repo, storage, conv_ops, knowledge)
     with pytest.raises(RuntimeError, match="Qdrant chunk deletion failed"):
         await service.delete_document(
             conversation_id=cid, document_id=doc.id, user_id=user.id
         )
 
-    # Document is NOT physically deleted from database; marked is_deleted=True
+    # Document is NOT physically deleted from database; Phase 1 marked is_deleted=True & committed
     assert doc.id in repo.documents
     assert doc.is_deleted is True
+    session.commit.assert_awaited_once()
 
 
 @pytest.mark.asyncio
 async def test_02_qdrant_summary_deletion_failure_preserves_record_for_retry():
     """2. Qdrant summary deletion failure propagates and preserves DB row."""
     repo = FakeDocumentRepository()
-    uow = FakeDocumentUnitOfWork(repo)
+    session = AsyncMock(spec=AsyncSession)
     storage = FakeObjectStorage()
     conv_ops = FakeConversationOperations()
     knowledge = FakeDocumentKnowledgePipeline()
@@ -450,7 +457,7 @@ async def test_02_qdrant_summary_deletion_failure_preserves_record_for_retry():
     )
     await repo.create(doc)
 
-    service = DocumentService(uow, storage, conv_ops, knowledge)
+    service = DocumentService(session, repo, storage, conv_ops, knowledge)
     with pytest.raises(RuntimeError, match="Qdrant summary deletion failed"):
         await service.delete_document(
             conversation_id=cid, document_id=doc.id, user_id=user.id
@@ -458,13 +465,14 @@ async def test_02_qdrant_summary_deletion_failure_preserves_record_for_retry():
 
     assert doc.id in repo.documents
     assert doc.is_deleted is True
+    session.commit.assert_awaited_once()
 
 
 @pytest.mark.asyncio
 async def test_03_s3_deletion_failure_preserves_record():
     """3. S3 deletion failure propagates and preserves DB row for retry."""
     repo = FakeDocumentRepository()
-    uow = FakeDocumentUnitOfWork(repo)
+    session = AsyncMock(spec=AsyncSession)
     storage = FakeObjectStorage()
     storage.should_fail_delete = True
     conv_ops = FakeConversationOperations()
@@ -481,7 +489,7 @@ async def test_03_s3_deletion_failure_preserves_record():
     )
     await repo.create(doc)
 
-    service = DocumentService(uow, storage, conv_ops, knowledge)
+    service = DocumentService(session, repo, storage, conv_ops, knowledge)
     with pytest.raises(RuntimeError, match="S3 deletion failed"):
         await service.delete_document(
             conversation_id=cid, document_id=doc.id, user_id=user.id
@@ -489,13 +497,14 @@ async def test_03_s3_deletion_failure_preserves_record():
 
     assert doc.id in repo.documents
     assert doc.is_deleted is True
+    session.commit.assert_awaited_once()
 
 
 @pytest.mark.asyncio
 async def test_04_conversation_count_sync_failure_preserves_record():
-    """4. Conversation count synchronization failure preserves DB row."""
+    """4. Conversation count synchronization failure preserves DB row and rolls back Phase 2."""
     repo = FakeDocumentRepository()
-    uow = FakeDocumentUnitOfWork(repo)
+    session = AsyncMock(spec=AsyncSession)
     storage = FakeObjectStorage()
     conv_ops = FakeConversationOperations()
     conv_ops.should_fail_count_sync = True
@@ -512,20 +521,22 @@ async def test_04_conversation_count_sync_failure_preserves_record():
     )
     await repo.create(doc)
 
-    service = DocumentService(uow, storage, conv_ops, knowledge)
+    service = DocumentService(session, repo, storage, conv_ops, knowledge)
     with pytest.raises(RuntimeError, match="Conversation count sync failed"):
         await service.delete_document(
             conversation_id=cid, document_id=doc.id, user_id=user.id
         )
 
     assert doc.id in repo.documents
+    session.commit.assert_awaited_once()  # Phase 1 only; Phase 2 rolled back
+    session.rollback.assert_awaited_once()
 
 
 @pytest.mark.asyncio
 async def test_05_retry_after_qdrant_failure():
     """5. Retry after Qdrant failure succeeds cleanly and physically deletes record."""
     repo = FakeDocumentRepository()
-    uow = FakeDocumentUnitOfWork(repo)
+    session = AsyncMock(spec=AsyncSession)
     storage = FakeObjectStorage()
     conv_ops = FakeConversationOperations()
     knowledge = FakeDocumentKnowledgePipeline()
@@ -542,7 +553,7 @@ async def test_05_retry_after_qdrant_failure():
     )
     await repo.create(doc)
 
-    service = DocumentService(uow, storage, conv_ops, knowledge)
+    service = DocumentService(session, repo, storage, conv_ops, knowledge)
 
     # First attempt fails
     with pytest.raises(RuntimeError):
@@ -566,7 +577,7 @@ async def test_05_retry_after_qdrant_failure():
 async def test_06_retry_after_s3_failure():
     """6. Retry after S3 failure succeeds once storage recovers."""
     repo = FakeDocumentRepository()
-    uow = FakeDocumentUnitOfWork(repo)
+    session = AsyncMock(spec=AsyncSession)
     storage = FakeObjectStorage()
     storage.should_fail_delete = True
     conv_ops = FakeConversationOperations()
@@ -583,7 +594,7 @@ async def test_06_retry_after_s3_failure():
     )
     await repo.create(doc)
 
-    service = DocumentService(uow, storage, conv_ops, knowledge)
+    service = DocumentService(session, repo, storage, conv_ops, knowledge)
 
     with pytest.raises(RuntimeError):
         await service.delete_document(
@@ -603,7 +614,7 @@ async def test_06_retry_after_s3_failure():
 async def test_07_retry_after_count_sync_failure():
     """7. Retry after count synchronization failure succeeds."""
     repo = FakeDocumentRepository()
-    uow = FakeDocumentUnitOfWork(repo)
+    session = AsyncMock(spec=AsyncSession)
     storage = FakeObjectStorage()
     conv_ops = FakeConversationOperations()
     conv_ops.should_fail_count_sync = True
@@ -620,7 +631,7 @@ async def test_07_retry_after_count_sync_failure():
     )
     await repo.create(doc)
 
-    service = DocumentService(uow, storage, conv_ops, knowledge)
+    service = DocumentService(session, repo, storage, conv_ops, knowledge)
 
     with pytest.raises(RuntimeError):
         await service.delete_document(
@@ -640,7 +651,7 @@ async def test_07_retry_after_count_sync_failure():
 async def test_08_and_09_postgresql_record_retained_until_success_then_physically_deleted():
     """8. Record retained until all cleanup succeeds. 9. Physical deletion after success."""
     repo = FakeDocumentRepository()
-    uow = FakeDocumentUnitOfWork(repo)
+    session = AsyncMock(spec=AsyncSession)
     storage = FakeObjectStorage()
     conv_ops = FakeConversationOperations()
     knowledge = FakeDocumentKnowledgePipeline()
@@ -656,21 +667,21 @@ async def test_08_and_09_postgresql_record_retained_until_success_then_physicall
     )
     await repo.create(doc)
 
-    service = DocumentService(uow, storage, conv_ops, knowledge)
+    service = DocumentService(session, repo, storage, conv_ops, knowledge)
     await service.delete_document(
         conversation_id=cid, document_id=doc.id, user_id=user.id
     )
 
-    # Completely deleted from PostgreSQL
+    # Completely deleted from PostgreSQL with two distinct commits (Phase 1 soft delete, Phase 2 count+hard delete)
     assert doc.id not in repo.documents
-    assert uow.committed is True
+    assert session.commit.await_count == 2
 
 
 @pytest.mark.asyncio
 async def test_10_repeated_deletion_is_safe():
     """10. Repeated deletion request for already deleted document raises DocumentNotFoundError."""
     repo = FakeDocumentRepository()
-    uow = FakeDocumentUnitOfWork(repo)
+    session = AsyncMock(spec=AsyncSession)
     storage = FakeObjectStorage()
     conv_ops = FakeConversationOperations()
     knowledge = FakeDocumentKnowledgePipeline()
@@ -686,7 +697,7 @@ async def test_10_repeated_deletion_is_safe():
     )
     await repo.create(doc)
 
-    service = DocumentService(uow, storage, conv_ops, knowledge)
+    service = DocumentService(session, repo, storage, conv_ops, knowledge)
     await service.delete_document(
         conversation_id=cid, document_id=doc.id, user_id=user.id
     )
@@ -707,7 +718,7 @@ async def test_10_repeated_deletion_is_safe():
 async def test_11_repeated_deletion_does_not_double_decrement_count():
     """11. Absolute count sync ensures retrying deletion never decrements count more than once."""
     repo = FakeDocumentRepository()
-    uow = FakeDocumentUnitOfWork(repo)
+    session = AsyncMock(spec=AsyncSession)
     storage = FakeObjectStorage()
     conv_ops = FakeConversationOperations()
     knowledge = FakeDocumentKnowledgePipeline()
@@ -724,7 +735,7 @@ async def test_11_repeated_deletion_does_not_double_decrement_count():
     )
     await repo.create(doc)
 
-    service = DocumentService(uow, storage, conv_ops, knowledge)
+    service = DocumentService(session, repo, storage, conv_ops, knowledge)
 
     # Try 1: fails, document marked is_deleted=True
     with pytest.raises(RuntimeError):
@@ -751,7 +762,7 @@ async def test_11_repeated_deletion_does_not_double_decrement_count():
 async def test_12_repeated_upload_confirmation_does_not_double_increment():
     """12. Repeated confirmation sets absolute count and never increments multiple times."""
     repo = FakeDocumentRepository()
-    uow = FakeDocumentUnitOfWork(repo)
+    session = AsyncMock(spec=AsyncSession)
     storage = FakeObjectStorage()
     conv_ops = FakeConversationOperations()
     knowledge = FakeDocumentKnowledgePipeline()
@@ -771,26 +782,28 @@ async def test_12_repeated_upload_confirmation_does_not_double_increment():
         "content_type": "application/pdf",
     }
 
-    service = DocumentService(uow, storage, conv_ops, knowledge)
+    service = DocumentService(session, repo, storage, conv_ops, knowledge)
 
     # Confirmation 1
     await service.confirm_upload(
         conversation_id=cid, document_id=doc.id, user_id=user.id
     )
     assert conv_ops.doc_counts[cid] == 1
+    assert session.commit.await_count == 1
 
     # Confirmation 2 (idempotent)
     await service.confirm_upload(
         conversation_id=cid, document_id=doc.id, user_id=user.id
     )
     assert conv_ops.doc_counts[cid] == 1  # Still exactly 1!
+    assert session.commit.await_count == 1
 
 
 @pytest.mark.asyncio
 async def test_13_count_reconciliation_works_after_partial_failure():
     """13. Count reconciliation accurately reflects remaining active documents after partial failures."""
     repo = FakeDocumentRepository()
-    uow = FakeDocumentUnitOfWork(repo)
+    session = AsyncMock(spec=AsyncSession)
     storage = FakeObjectStorage()
     conv_ops = FakeConversationOperations()
     knowledge = FakeDocumentKnowledgePipeline()
@@ -812,7 +825,7 @@ async def test_13_count_reconciliation_works_after_partial_failure():
     await repo.create(doc1)
     await repo.create(doc2)
 
-    service = DocumentService(uow, storage, conv_ops, knowledge)
+    service = DocumentService(session, repo, storage, conv_ops, knowledge)
     await service.delete_document(
         conversation_id=cid, document_id=doc1.id, user_id=user.id
     )
@@ -840,7 +853,8 @@ async def test_14_processing_cannot_claim_deleted_documents():
     await repo.create(doc)
 
     proc_service = DocumentProcessingService(
-        uow_factory=lambda: FakeDocumentUnitOfWork(repo),
+        session_factory=lambda: _FakeAsyncSession(),
+        document_repo_factory=lambda _session: repo,
         storage=storage,
         knowledge_pipeline=knowledge,
     )
@@ -873,7 +887,8 @@ async def test_15_and_16_deletion_during_ingestion_race_handling():
     knowledge.process_document_knowledge = process_with_concurrent_deletion
 
     proc_service = DocumentProcessingService(
-        uow_factory=lambda: FakeDocumentUnitOfWork(repo),
+        session_factory=lambda: _FakeAsyncSession(),
+        document_repo_factory=lambda _session: repo,
         storage=storage,
         knowledge_pipeline=knowledge,
     )
@@ -1002,7 +1017,7 @@ def test_26_compatibility_imports_work():
 async def test_27_presigned_upload_initiation_generates_url_before_commit():
     """27. Presigned upload initiation generates URL and registers pending record."""
     repo = FakeDocumentRepository()
-    uow = FakeDocumentUnitOfWork(repo)
+    session = AsyncMock(spec=AsyncSession)
     storage = FakeObjectStorage()
     conv_ops = FakeConversationOperations()
     knowledge = FakeDocumentKnowledgePipeline()
@@ -1011,7 +1026,7 @@ async def test_27_presigned_upload_initiation_generates_url_before_commit():
     cid = uuid.uuid4()
     conv_ops.register_conversation(cid, user.id)
 
-    service = DocumentService(uow, storage, conv_ops, knowledge)
+    service = DocumentService(session, repo, storage, conv_ops, knowledge)
     result = await service.initiate_upload(
         conversation_id=cid,
         user_id=user.id,
@@ -1022,7 +1037,7 @@ async def test_27_presigned_upload_initiation_generates_url_before_commit():
 
     assert "presigned_url" in result
     assert "document_id" in result
-    assert uow.committed is True
+    session.commit.assert_awaited_once()
     doc = await repo.get_by_id(result["document_id"])
     assert doc is not None
     assert doc.upload_status == UploadStatusEnum.pending
@@ -1032,7 +1047,7 @@ async def test_27_presigned_upload_initiation_generates_url_before_commit():
 async def test_28_and_29_s3_object_verification_and_size_validation():
     """28. S3 object verification. 29. Size mismatch / empty file error."""
     repo = FakeDocumentRepository()
-    uow = FakeDocumentUnitOfWork(repo)
+    session = AsyncMock(spec=AsyncSession)
     storage = FakeObjectStorage()
     conv_ops = FakeConversationOperations()
     knowledge = FakeDocumentKnowledgePipeline()
@@ -1048,7 +1063,7 @@ async def test_28_and_29_s3_object_verification_and_size_validation():
     )
     await repo.create(doc)
 
-    service = DocumentService(uow, storage, conv_ops, knowledge)
+    service = DocumentService(session, repo, storage, conv_ops, knowledge)
 
     # Missing in S3
     with pytest.raises(DocumentUploadInvalidError, match="S3 object.*not found"):
@@ -1068,7 +1083,7 @@ async def test_28_and_29_s3_object_verification_and_size_validation():
 async def test_30_and_31_invalid_and_concurrent_upload_confirmation():
     """30. Invalid confirmation. 31. Concurrent confirmations are idempotent."""
     repo = FakeDocumentRepository()
-    uow = FakeDocumentUnitOfWork(repo)
+    session = AsyncMock(spec=AsyncSession)
     storage = FakeObjectStorage()
     conv_ops = FakeConversationOperations()
     knowledge = FakeDocumentKnowledgePipeline()
@@ -1088,7 +1103,7 @@ async def test_30_and_31_invalid_and_concurrent_upload_confirmation():
         "content_type": "application/pdf",
     }
 
-    service = DocumentService(uow, storage, conv_ops, knowledge)
+    service = DocumentService(session, repo, storage, conv_ops, knowledge)
 
     # Non-existent doc raises 404
     with pytest.raises(DocumentNotFoundError):

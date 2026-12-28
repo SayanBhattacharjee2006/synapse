@@ -1,6 +1,9 @@
 import time
 
-from app.ai.rag.embeddings import get_dense_embeddings
+from app.ai.rag.embeddings import (
+    get_dense_embeddings,
+    validate_embedding_input_bounds,
+)
 from app.ai.rag.retrieval.context_builder import build_context
 from app.ai.rag.retrieval.schemas import DocumentSummarySchema
 from app.ai.rag.vector_store.document_chunks import query_document_chunks
@@ -19,6 +22,7 @@ async def retrieve_document_summaries(
         "rag.document_summary.retrieval.started"
     )
 
+    validate_embedding_input_bounds(query)
     dense_vector = await get_dense_embeddings().aembed_query(query)
 
     results = await query_document_summaries(
@@ -67,6 +71,7 @@ async def retreive_context(
         retrieval_scope=retrieval_scope,
     ).info("rag.document_chunks.retrieval.started")
 
+    validate_embedding_input_bounds(query)
     dense_vector = await get_dense_embeddings().aembed_query(query)
 
     document_ids = (

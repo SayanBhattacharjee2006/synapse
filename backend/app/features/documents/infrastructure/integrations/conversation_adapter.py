@@ -35,7 +35,7 @@ class ConversationAdapter(ConversationOperations):
         self, conversation_id: uuid.UUID, user_id: uuid.UUID, count: int
     ) -> None:
         try:
-            await self._conversation_service.set_document_count(
+            await self._conversation_service.sync_document_count(
                 conversation_id, user_id, count
             )
         except ConversationNotFoundError as e:

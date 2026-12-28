@@ -6,17 +6,18 @@ from pathlib import Path
 import tempfile
 from typing import Any, Callable
 import uuid
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import logger
 from app.features.documents.application.enums import ProcessingStatusEnum
 from app.features.documents.application.interfaces.document_knowledge_pipeline import (
     DocumentKnowledgePipeline,
 )
+from app.features.documents.application.interfaces.document_repository import (
+    DocumentRepository,
+)
 from app.features.documents.application.interfaces.object_storage import (
     ObjectStorage,
-)
-from app.features.documents.application.interfaces.unit_of_work import (
-    DocumentUnitOfWork,
 )
 
 
@@ -24,12 +25,14 @@ class DocumentProcessingService:
 
     def __init__(
         self,
-        uow_factory: Callable[[], DocumentUnitOfWork],
+        session_factory: Callable[[], AsyncSession],
+        document_repo_factory: Callable[[AsyncSession], DocumentRepository],
         storage: ObjectStorage,
         knowledge_pipeline: DocumentKnowledgePipeline,
         semaphore: asyncio.Semaphore | None = None,
     ) -> None:
-        self._uow_factory = uow_factory
+        self._session_factory = session_factory
+        self._document_repo_factory = document_repo_factory
         self._storage = storage
         self._knowledge_pipeline = knowledge_pipeline
         self._semaphore = (
@@ -57,35 +60,38 @@ class DocumentProcessingService:
     async def _execute_processing(self, document_id: uuid.UUID) -> None:
         temp_file_path: str | None = None
 
-        # 1. Claim document for processing using an independent Unit of Work
-        async with self._uow_factory() as uow:
-            document = await uow.documents.claim_for_processing(document_id)
-            if document is None:
-                logger.bind(document_id=str(document_id)).info(
-                    "document.processing.claim_skipped_or_already_active"
-                )
-                return
-            conversation_id = document.conversation_id
-            user_id = document.user_id
-            filename = document.filename
-            s3_key = document.s3_key
-            await uow.commit()
+        # 1. Claim document for processing in an independent short-lived transaction
+        async with self._session_factory() as session:
+            async with session.begin():
+                documents = self._document_repo_factory(session)
+                document = await documents.claim_for_processing(document_id)
+                if document is None:
+                    logger.bind(document_id=str(document_id)).info(
+                        "document.processing.claim_skipped_or_already_active"
+                    )
+                    return
+                conversation_id = document.conversation_id
+                user_id = document.user_id
+                filename = document.filename
+                s3_key = document.s3_key
 
         logger.bind(
             document_id=str(document_id),
             filename=filename,
         ).info("document.processing.started")
 
-        # 2. Execute download and knowledge pipeline
+        # 2. Execute download and knowledge pipeline with no database session open
         try:
             # Check deletion boundary before expensive operations
-            async with self._uow_factory() as uow:
-                current = await uow.documents.get_by_id(document_id)
-                if current is None or current.is_deleted:
-                    logger.bind(document_id=str(document_id)).warning(
-                        "document.processing.aborted_due_to_deletion"
-                    )
-                    return
+            async with self._session_factory() as session:
+                async with session.begin():
+                    documents = self._document_repo_factory(session)
+                    current = await documents.get_by_id(document_id)
+                    if current is None or current.is_deleted:
+                        logger.bind(document_id=str(document_id)).warning(
+                            "document.processing.aborted_due_to_deletion"
+                        )
+                        return
 
             # Download S3 object to local temporary file
             suffix = Path(filename).suffix or ".tmp"
@@ -116,35 +122,39 @@ class DocumentProcessingService:
                 )
             )
 
-            # 3. Post-processing deletion race check
-            async with self._uow_factory() as uow:
-                current = await uow.documents.get_by_id(
-                    document_id, include_soft_deleted=True
-                )
-                if current is None or current.is_deleted:
-                    logger.bind(document_id=str(document_id)).warning(
-                        "document.processing.race_detected_cleaning_up"
+            # 3. Post-processing deletion race check & atomic summary/status persistence
+            should_cleanup_vectors = False
+            async with self._session_factory() as session:
+                async with session.begin():
+                    documents = self._document_repo_factory(session)
+                    current = await documents.get_by_id(
+                        document_id, include_soft_deleted=True
                     )
-                    # Clean up vectors that were indexed during race
-                    await self._knowledge_pipeline.delete_document_knowledge(
-                        document_id
-                    )
-                    return
+                    if current is None or current.is_deleted:
+                        logger.bind(document_id=str(document_id)).warning(
+                            "document.processing.race_detected_cleaning_up"
+                        )
+                        should_cleanup_vectors = True
+                    else:
+                        await documents.update_document_summary(
+                            document_id=document_id,
+                            summary=doc_profile.summary if doc_profile else None,
+                            topics=doc_profile.topics if doc_profile else None,
+                            summary_status=ProcessingStatusEnum.completed,
+                            generated_at=datetime.now(timezone.utc),
+                        )
+                        await documents.update_processing_status(
+                            document_id,
+                            status=ProcessingStatusEnum.completed,
+                            error_message=None,
+                        )
 
-                # Persist summary profile and mark completed
-                await uow.documents.update_document_summary(
-                    document_id=document_id,
-                    summary=doc_profile.summary if doc_profile else None,
-                    topics=doc_profile.topics if doc_profile else None,
-                    summary_status=ProcessingStatusEnum.completed,
-                    generated_at=datetime.now(timezone.utc),
+            if should_cleanup_vectors:
+                # Clean up vectors that were indexed during race outside DB session
+                await self._knowledge_pipeline.delete_document_knowledge(
+                    document_id
                 )
-                await uow.documents.update_processing_status(
-                    document_id,
-                    status=ProcessingStatusEnum.completed,
-                    error_message=None,
-                )
-                await uow.commit()
+                return
 
             logger.bind(document_id=str(document_id)).info(
                 "document.processing.completed"
@@ -155,17 +165,18 @@ class DocumentProcessingService:
                 "document.processing.failed"
             )
             try:
-                async with self._uow_factory() as uow:
-                    current = await uow.documents.get_by_id(
-                        document_id, include_soft_deleted=True
-                    )
-                    if current is not None and not current.is_deleted:
-                        await uow.documents.update_processing_status(
-                            document_id,
-                            status=ProcessingStatusEnum.failed,
-                            error_message=str(e),
+                async with self._session_factory() as session:
+                    async with session.begin():
+                        documents = self._document_repo_factory(session)
+                        current = await documents.get_by_id(
+                            document_id, include_soft_deleted=True
                         )
-                        await uow.commit()
+                        if current is not None and not current.is_deleted:
+                            await documents.update_processing_status(
+                                document_id,
+                                status=ProcessingStatusEnum.failed,
+                                error_message=str(e),
+                            )
             except Exception:
                 logger.bind(document_id=str(document_id)).warning(
                     "document.processing.status_update_failed"

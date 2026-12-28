@@ -1,9 +1,11 @@
+import asyncio
 import uuid
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi import FastAPI, HTTPException, status
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import Base
 from app.features.auth.infrastructure.persistence.models import User
@@ -22,9 +24,6 @@ from app.features.conversations.application.interfaces.conversation_repository i
 from app.features.conversations.application.interfaces.message_repository import (
     MessageRepository,
 )
-from app.features.conversations.application.interfaces.unit_of_work import (
-    ConversationsUnitOfWork,
-)
 from app.features.conversations.application.message_service import (
     MessageService,
 )
@@ -37,9 +36,6 @@ from app.features.conversations.infrastructure.persistence.sqlalchemy_conversati
 )
 from app.features.conversations.infrastructure.persistence.sqlalchemy_message_repository import (
     SQLAlchemyMessageRepository,
-)
-from app.features.conversations.infrastructure.persistence.sqlalchemy_unit_of_work import (
-    SQLAlchemyConversationsUnitOfWork,
 )
 from app.features.conversations.presentation.router import (
     router as conversation_router,
@@ -114,110 +110,114 @@ def make_test_message(
 
 @pytest.mark.asyncio
 async def test_conversation_service_create_conversation():
-    uow = AsyncMock(spec=ConversationsUnitOfWork)
-    uow.conversations = AsyncMock(spec=ConversationRepository)
+    session = AsyncMock(spec=AsyncSession)
+    conv_repo = AsyncMock(spec=ConversationRepository)
+    msg_repo = AsyncMock(spec=MessageRepository)
 
     async def fake_create(conv):
         conv.created_at = datetime.now(timezone.utc)
         conv.updated_at = datetime.now(timezone.utc)
         return conv
 
-    uow.conversations.create.side_effect = fake_create
+    conv_repo.create.side_effect = fake_create
 
-    service = ConversationService(uow=uow)
+    service = ConversationService(session=session, conv_repo=conv_repo, msg_repo=msg_repo)
     user_id = uuid.uuid4()
 
     conv = await service.create_conversation(user_id)
 
     assert conv.user_id == user_id
     assert conv.slug == str(conv.id)
-    uow.conversations.create.assert_awaited_once()
-    uow.commit.assert_awaited_once()
-    uow.refresh.assert_awaited_once_with(conv)
+    conv_repo.create.assert_awaited_once()
+    session.commit.assert_awaited_once()
+    session.refresh.assert_awaited_once_with(conv)
 
 
 @pytest.mark.asyncio
 async def test_conversation_service_get_conversation():
-    uow = AsyncMock(spec=ConversationsUnitOfWork)
-    uow.conversations = AsyncMock(spec=ConversationRepository)
+    session = AsyncMock(spec=AsyncSession)
+    conv_repo = AsyncMock(spec=ConversationRepository)
+    msg_repo = AsyncMock(spec=MessageRepository)
 
     user_id = uuid.uuid4()
     convo = make_test_conversation(user_id=user_id)
-    uow.conversations.get_by_id_and_user.return_value = convo
+    conv_repo.get_by_id_and_user.return_value = convo
 
-    service = ConversationService(uow=uow)
+    service = ConversationService(session=session, conv_repo=conv_repo, msg_repo=msg_repo)
     result = await service.get_conversation(convo.id, user_id)
 
     assert result == convo
-    uow.conversations.get_by_id_and_user.assert_awaited_once_with(convo.id, user_id)
+    conv_repo.get_by_id_and_user.assert_awaited_once_with(convo.id, user_id)
 
 
 @pytest.mark.asyncio
 async def test_conversation_service_list_conversations():
-    uow = AsyncMock(spec=ConversationsUnitOfWork)
-    uow.conversations = AsyncMock(spec=ConversationRepository)
+    session = AsyncMock(spec=AsyncSession)
+    conv_repo = AsyncMock(spec=ConversationRepository)
+    msg_repo = AsyncMock(spec=MessageRepository)
 
     user_id = uuid.uuid4()
     conv1 = make_test_conversation(user_id=user_id, title="Conv 1")
     conv2 = make_test_conversation(user_id=user_id, title="Conv 2")
-    uow.conversations.list_by_user.return_value = [conv2, conv1]
+    conv_repo.list_by_user.return_value = [conv2, conv1]
 
-    service = ConversationService(uow=uow)
+    service = ConversationService(session=session, conv_repo=conv_repo, msg_repo=msg_repo)
     results = await service.list_conversations(user_id)
 
     assert len(results) == 2
     assert results == [conv2, conv1]
-    uow.conversations.list_by_user.assert_awaited_once_with(user_id)
+    conv_repo.list_by_user.assert_awaited_once_with(user_id)
 
 
 @pytest.mark.asyncio
 async def test_conversation_service_rename_conversation():
-    uow = AsyncMock(spec=ConversationsUnitOfWork)
-    uow.conversations = AsyncMock(spec=ConversationRepository)
+    session = AsyncMock(spec=AsyncSession)
+    conv_repo = AsyncMock(spec=ConversationRepository)
+    msg_repo = AsyncMock(spec=MessageRepository)
 
     user_id = uuid.uuid4()
     convo = make_test_conversation(user_id=user_id, title="Old Title")
-    uow.conversations.get_by_id_and_user.return_value = convo
+    conv_repo.get_by_id_and_user.return_value = convo
 
-    service = ConversationService(uow=uow)
+    service = ConversationService(session=session, conv_repo=conv_repo, msg_repo=msg_repo)
     update_data = ConversationUpdate(title="New Title")
 
     updated = await service.update_conversation(convo.id, user_id, update_data)
 
     assert updated.title == "New Title"
-    uow.commit.assert_awaited_once()
-    uow.refresh.assert_awaited_once_with(convo)
+    session.commit.assert_awaited_once()
+    session.refresh.assert_awaited_once_with(convo)
 
 
 @pytest.mark.asyncio
 async def test_conversation_service_delete_conversation():
-    uow = AsyncMock(spec=ConversationsUnitOfWork)
-    uow.conversations = AsyncMock(spec=ConversationRepository)
-    uow.messages = AsyncMock(spec=MessageRepository)
-    uow.__aenter__.return_value = uow
+    session = AsyncMock(spec=AsyncSession)
+    conv_repo = AsyncMock(spec=ConversationRepository)
+    msg_repo = AsyncMock(spec=MessageRepository)
 
     user_id = uuid.uuid4()
     convo = make_test_conversation(user_id=user_id)
-    uow.conversations.get_by_id_and_user.return_value = convo
+    conv_repo.get_by_id_and_user.return_value = convo
 
-    service = ConversationService(uow=uow)
+    service = ConversationService(session=session, conv_repo=conv_repo, msg_repo=msg_repo)
     deleted = await service.delete_conversation(convo.id, user_id)
 
-    uow.conversations.soft_delete.assert_awaited_once_with(convo)
-    uow.messages.soft_delete_by_conversation.assert_awaited_once_with(convo.id)
-    uow.commit.assert_awaited_once()
-    uow.refresh.assert_awaited_once_with(convo)
+    assert deleted is convo
+    conv_repo.soft_delete.assert_awaited_once_with(convo)
+    msg_repo.soft_delete_by_conversation.assert_awaited_once_with(convo.id)
+    session.commit.assert_awaited_once()
+    session.refresh.assert_awaited_once_with(convo)
 
 
 @pytest.mark.asyncio
 async def test_conversation_service_user_ownership_validation():
-    uow = AsyncMock(spec=ConversationsUnitOfWork)
-    uow.conversations = AsyncMock(spec=ConversationRepository)
+    session = AsyncMock(spec=AsyncSession)
+    conv_repo = AsyncMock(spec=ConversationRepository)
+    msg_repo = AsyncMock(spec=MessageRepository)
 
-    # Return None simulating wrong owner or non-existent conversation
-    uow.conversations.get_by_id_and_user.return_value = None
+    conv_repo.get_by_id_and_user.return_value = None
 
-    service = ConversationService(uow=uow)
+    service = ConversationService(session=session, conv_repo=conv_repo, msg_repo=msg_repo)
     user_id = uuid.uuid4()
     other_convo_id = uuid.uuid4()
 
@@ -239,22 +239,22 @@ async def test_conversation_service_user_ownership_validation():
 
 @pytest.mark.asyncio
 async def test_message_service_create_user_message():
-    uow = AsyncMock(spec=ConversationsUnitOfWork)
-    uow.conversations = AsyncMock(spec=ConversationRepository)
-    uow.messages = AsyncMock(spec=MessageRepository)
+    session = AsyncMock(spec=AsyncSession)
+    conv_repo = AsyncMock(spec=ConversationRepository)
+    msg_repo = AsyncMock(spec=MessageRepository)
 
     user_id = uuid.uuid4()
     convo = make_test_conversation(user_id=user_id)
-    uow.conversations.get_by_id_and_user.return_value = convo
+    conv_repo.get_by_id_and_user.return_value = convo
 
     async def fake_create(msg):
         msg.id = uuid.uuid4()
         msg.created_at = datetime.now(timezone.utc)
         return msg
 
-    uow.messages.create.side_effect = fake_create
+    msg_repo.create.side_effect = fake_create
 
-    service = MessageService(uow=uow)
+    service = MessageService(session=session, conv_repo=conv_repo, msg_repo=msg_repo)
     data = MessageCreate(content="Hello from user", sender=SenderEnum.user)
 
     msg = await service.create_message(convo.id, user_id, data)
@@ -262,29 +262,29 @@ async def test_message_service_create_user_message():
     assert msg.content == "Hello from user"
     assert msg.sender == SenderEnum.user
     assert msg.conversation_id == convo.id
-    uow.messages.create.assert_awaited_once()
-    uow.commit.assert_awaited_once()
-    uow.refresh.assert_awaited_once_with(msg)
+    msg_repo.create.assert_awaited_once()
+    session.commit.assert_awaited_once()
+    session.refresh.assert_awaited_once_with(msg)
 
 
 @pytest.mark.asyncio
 async def test_message_service_create_assistant_message():
-    uow = AsyncMock(spec=ConversationsUnitOfWork)
-    uow.conversations = AsyncMock(spec=ConversationRepository)
-    uow.messages = AsyncMock(spec=MessageRepository)
+    session = AsyncMock(spec=AsyncSession)
+    conv_repo = AsyncMock(spec=ConversationRepository)
+    msg_repo = AsyncMock(spec=MessageRepository)
 
     user_id = uuid.uuid4()
     convo = make_test_conversation(user_id=user_id)
-    uow.conversations.get_by_id_and_user.return_value = convo
+    conv_repo.get_by_id_and_user.return_value = convo
 
     async def fake_create(msg):
         msg.id = uuid.uuid4()
         msg.created_at = datetime.now(timezone.utc)
         return msg
 
-    uow.messages.create.side_effect = fake_create
+    msg_repo.create.side_effect = fake_create
 
-    service = MessageService(uow=uow)
+    service = MessageService(session=session, conv_repo=conv_repo, msg_repo=msg_repo)
     data = MessageCreate(content="Hello from AI", sender=SenderEnum.assistant)
 
     msg = await service.create_message(convo.id, user_id, data)
@@ -292,65 +292,64 @@ async def test_message_service_create_assistant_message():
     assert msg.content == "Hello from AI"
     assert msg.sender == SenderEnum.assistant
     assert msg.conversation_id == convo.id
-    uow.messages.create.assert_awaited_once()
-    uow.commit.assert_awaited_once()
+    msg_repo.create.assert_awaited_once()
+    session.commit.assert_awaited_once()
 
 
 @pytest.mark.asyncio
 async def test_message_service_get_messages():
-    uow = AsyncMock(spec=ConversationsUnitOfWork)
-    uow.conversations = AsyncMock(spec=ConversationRepository)
-    uow.messages = AsyncMock(spec=MessageRepository)
+    session = AsyncMock(spec=AsyncSession)
+    conv_repo = AsyncMock(spec=ConversationRepository)
+    msg_repo = AsyncMock(spec=MessageRepository)
 
     user_id = uuid.uuid4()
     convo = make_test_conversation(user_id=user_id)
-    uow.conversations.get_by_id_and_user.return_value = convo
+    conv_repo.get_by_id_and_user.return_value = convo
 
     msg1 = make_test_message(conversation_id=convo.id, content="First", sender=SenderEnum.user)
     msg2 = make_test_message(conversation_id=convo.id, content="Second", sender=SenderEnum.assistant)
-    uow.messages.list_by_conversation.return_value = [msg1, msg2]
+    msg_repo.list_by_conversation.return_value = [msg1, msg2]
 
-    service = MessageService(uow=uow)
+    service = MessageService(session=session, conv_repo=conv_repo, msg_repo=msg_repo)
     messages = await service.get_messages(convo.id, user_id)
 
     assert len(messages) == 2
     assert messages == [msg1, msg2]
-    uow.conversations.get_by_id_and_user.assert_awaited_once_with(convo.id, user_id)
-    uow.messages.list_by_conversation.assert_awaited_once_with(convo.id)
+    conv_repo.get_by_id_and_user.assert_awaited_once_with(convo.id, user_id)
+    msg_repo.list_by_conversation.assert_awaited_once_with(convo.id)
 
 
 @pytest.mark.asyncio
 async def test_message_service_delete_message():
-    uow = AsyncMock(spec=ConversationsUnitOfWork)
-    uow.conversations = AsyncMock(spec=ConversationRepository)
-    uow.messages = AsyncMock(spec=MessageRepository)
+    session = AsyncMock(spec=AsyncSession)
+    conv_repo = AsyncMock(spec=ConversationRepository)
+    msg_repo = AsyncMock(spec=MessageRepository)
 
     user_id = uuid.uuid4()
     convo = make_test_conversation(user_id=user_id)
-    uow.conversations.get_by_id_and_user.return_value = convo
+    conv_repo.get_by_id_and_user.return_value = convo
 
     msg = make_test_message(conversation_id=convo.id)
-    uow.messages.get_by_id_and_conversation.return_value = msg
+    msg_repo.get_by_id_and_conversation.return_value = msg
 
-    service = MessageService(uow=uow)
+    service = MessageService(session=session, conv_repo=conv_repo, msg_repo=msg_repo)
     deleted = await service.delete_message(msg.id, convo.id, user_id)
 
     assert deleted == msg
-    uow.messages.soft_delete.assert_awaited_once_with(msg)
-    uow.commit.assert_awaited_once()
-    uow.refresh.assert_awaited_once_with(msg)
+    msg_repo.soft_delete.assert_awaited_once_with(msg)
+    session.commit.assert_awaited_once()
+    session.refresh.assert_awaited_once_with(msg)
 
 
 @pytest.mark.asyncio
 async def test_message_service_reject_access_to_another_user_conversation():
-    uow = AsyncMock(spec=ConversationsUnitOfWork)
-    uow.conversations = AsyncMock(spec=ConversationRepository)
-    uow.messages = AsyncMock(spec=MessageRepository)
+    session = AsyncMock(spec=AsyncSession)
+    conv_repo = AsyncMock(spec=ConversationRepository)
+    msg_repo = AsyncMock(spec=MessageRepository)
 
-    # Another user's conversation (returns None for requesting user)
-    uow.conversations.get_by_id_and_user.return_value = None
+    conv_repo.get_by_id_and_user.return_value = None
 
-    service = MessageService(uow=uow)
+    service = MessageService(session=session, conv_repo=conv_repo, msg_repo=msg_repo)
     user_id = uuid.uuid4()
     other_convo_id = uuid.uuid4()
 
@@ -367,29 +366,25 @@ async def test_message_service_reject_access_to_another_user_conversation():
     with pytest.raises(ConversationNotFoundError):
         await service.delete_message(uuid.uuid4(), other_convo_id, user_id)
 
-    # Repository list_by_conversation must NOT be called
-    uow.messages.list_by_conversation.assert_not_called()
+    msg_repo.list_by_conversation.assert_not_called()
 
 
 @pytest.mark.asyncio
 async def test_message_service_nonexistent_or_deleted_conversation_raises_404_semantics():
-    uow = AsyncMock(spec=ConversationsUnitOfWork)
-    uow.conversations = AsyncMock(spec=ConversationRepository)
-    uow.messages = AsyncMock(spec=MessageRepository)
+    session = AsyncMock(spec=AsyncSession)
+    conv_repo = AsyncMock(spec=ConversationRepository)
+    msg_repo = AsyncMock(spec=MessageRepository)
 
-    uow.conversations.get_by_id_and_user.return_value = None
+    conv_repo.get_by_id_and_user.return_value = None
 
-    service = MessageService(uow=uow)
+    service = MessageService(session=session, conv_repo=conv_repo, msg_repo=msg_repo)
 
-    # 12. Nonexistent conversation
     with pytest.raises(ConversationNotFoundError):
         await service.get_messages(uuid.uuid4(), uuid.uuid4())
 
-    # 13. Soft-deleted conversation (repository filters is_deleted == False, returning None)
     with pytest.raises(ConversationNotFoundError):
         await service.get_messages(uuid.uuid4(), uuid.uuid4())
 
-    # 14. Inaccessible conversation (does not leak existence, raises ConversationNotFoundError)
     with pytest.raises(ConversationNotFoundError):
         await service.get_messages(uuid.uuid4(), uuid.uuid4())
 
@@ -400,45 +395,66 @@ async def test_message_service_nonexistent_or_deleted_conversation_raises_404_se
 
 @pytest.mark.asyncio
 async def test_transaction_delete_conversation_and_messages_commit_together():
-    uow = AsyncMock(spec=ConversationsUnitOfWork)
-    uow.conversations = AsyncMock(spec=ConversationRepository)
-    uow.messages = AsyncMock(spec=MessageRepository)
-    uow.__aenter__.return_value = uow
+    session = AsyncMock(spec=AsyncSession)
+    conv_repo = AsyncMock(spec=ConversationRepository)
+    msg_repo = AsyncMock(spec=MessageRepository)
 
     user_id = uuid.uuid4()
     convo = make_test_conversation(user_id=user_id)
-    uow.conversations.get_by_id_and_user.return_value = convo
+    conv_repo.get_by_id_and_user.return_value = convo
 
-    service = ConversationService(uow=uow)
+    service = ConversationService(session=session, conv_repo=conv_repo, msg_repo=msg_repo)
     await service.delete_conversation(convo.id, user_id)
 
-    # Both soft-deletes called
-    uow.conversations.soft_delete.assert_awaited_once_with(convo)
-    uow.messages.soft_delete_by_conversation.assert_awaited_once_with(convo.id)
-    # Committed together in UoW context
-    uow.commit.assert_awaited_once()
+    conv_repo.soft_delete.assert_awaited_once_with(convo)
+    msg_repo.soft_delete_by_conversation.assert_awaited_once_with(convo.id)
+    session.commit.assert_awaited_once()
+    session.rollback.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_transaction_failure_during_deletion_rolls_back_both():
-    uow = AsyncMock(spec=ConversationsUnitOfWork)
-    uow.conversations = AsyncMock(spec=ConversationRepository)
-    uow.messages = AsyncMock(spec=MessageRepository)
-    uow.__aenter__.return_value = uow
-    # Commit fails
-    uow.commit.side_effect = Exception("DB error on commit")
+    session = AsyncMock(spec=AsyncSession)
+    conv_repo = AsyncMock(spec=ConversationRepository)
+    msg_repo = AsyncMock(spec=MessageRepository)
+    session.commit.side_effect = Exception("DB error on commit")
 
     user_id = uuid.uuid4()
     convo = make_test_conversation(user_id=user_id)
-    uow.conversations.get_by_id_and_user.return_value = convo
+    conv_repo.get_by_id_and_user.return_value = convo
 
-    service = ConversationService(uow=uow)
+    service = ConversationService(session=session, conv_repo=conv_repo, msg_repo=msg_repo)
 
     with pytest.raises(Exception) as exc_info:
         await service.delete_conversation(convo.id, user_id)
 
     assert "DB error on commit" in str(exc_info.value)
-    uow.rollback.assert_awaited()
+    session.rollback.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_transaction_cancellation_during_writes_rolls_back():
+    session = AsyncMock(spec=AsyncSession)
+    conv_repo = AsyncMock(spec=ConversationRepository)
+    msg_repo = AsyncMock(spec=MessageRepository)
+    session.commit.side_effect = asyncio.CancelledError()
+
+    user_id = uuid.uuid4()
+    convo = make_test_conversation(user_id=user_id)
+    conv_repo.get_by_id_and_user.return_value = convo
+
+    conv_service = ConversationService(session=session, conv_repo=conv_repo, msg_repo=msg_repo)
+    with pytest.raises(asyncio.CancelledError):
+        await conv_service.delete_conversation(convo.id, user_id)
+    session.rollback.assert_awaited_once()
+
+    session.rollback.reset_mock()
+    msg_service = MessageService(session=session, conv_repo=conv_repo, msg_repo=msg_repo)
+    with pytest.raises(asyncio.CancelledError):
+        await msg_service.create_message(
+            convo.id, user_id, MessageCreate(content="hello", sender=SenderEnum.user)
+        )
+    session.rollback.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -452,26 +468,13 @@ async def test_repositories_do_not_independently_commit():
     convo = make_test_conversation()
     msg = make_test_message()
 
-    # Call repository write operations
     await conv_repo.create(convo)
     await conv_repo.soft_delete(convo)
     await msg_repo.create(msg)
     await msg_repo.soft_delete(msg)
 
-    # Verify session.commit was NEVER called by repositories
     assert session.commit.call_count == 0
-
-
-@pytest.mark.asyncio
-async def test_unit_of_work_context_manager_rollback_on_failure():
-    session = AsyncMock()
-    uow = SQLAlchemyConversationsUnitOfWork(session)
-
-    with pytest.raises(RuntimeError):
-        async with uow:
-            raise RuntimeError("Transaction failure")
-
-    session.rollback.assert_awaited_once()
+    assert session.rollback.call_count == 0
 
 
 # ==============================================================================
@@ -586,15 +589,16 @@ def test_auth_imports_remain_functional():
 
 @pytest.mark.asyncio
 async def test_cross_module_operations():
-    uow = AsyncMock(spec=ConversationsUnitOfWork)
-    uow.conversations = AsyncMock(spec=ConversationRepository)
+    session = AsyncMock(spec=AsyncSession)
+    conv_repo = AsyncMock(spec=ConversationRepository)
+    msg_repo = AsyncMock(spec=MessageRepository)
 
     user_id = uuid.uuid4()
     convo = make_test_conversation(user_id=user_id)
     convo.document_count = 1
-    uow.conversations.get_by_id_and_user.return_value = convo
+    conv_repo.get_by_id_and_user.return_value = convo
 
-    service = ConversationService(uow=uow)
+    service = ConversationService(session=session, conv_repo=conv_repo, msg_repo=msg_repo)
 
     # 1. Update generated metadata (Chat)
     updated_meta = await service.update_generated_metadata(
@@ -603,13 +607,21 @@ async def test_cross_module_operations():
     assert updated_meta.title == "Generated Title"
     assert updated_meta.summary == "Summary"
     assert updated_meta.slug == "gen-title"
+    assert session.commit.await_count == 1
 
     # 2. Adjust document count (Documents)
     updated_doc_inc = await service.adjust_document_count(convo.id, user_id, delta=1)
     assert updated_doc_inc.document_count == 2
+    assert session.commit.await_count == 2
 
     updated_doc_dec = await service.adjust_document_count(convo.id, user_id, delta=-5)
     assert updated_doc_dec.document_count == 0  # non-negative
+    assert session.commit.await_count == 3
+
+    # 3. sync_document_count updates in active session WITHOUT premature commit
+    synced = await service.sync_document_count(convo.id, user_id, count=4)
+    assert synced.document_count == 4
+    assert session.commit.await_count == 3
 
 
 # ==============================================================================

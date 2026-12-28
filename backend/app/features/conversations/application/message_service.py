@@ -1,13 +1,19 @@
+import asyncio
 import uuid
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.core.logging import logger
 from app.features.conversations.application.enums import SenderEnum
 from app.features.conversations.application.exceptions import (
     ConversationNotFoundError,
     MessageNotFoundError,
 )
-from app.features.conversations.application.interfaces.unit_of_work import (
-    ConversationsUnitOfWork,
+from app.features.conversations.application.interfaces.conversation_repository import (
+    ConversationRepository,
+)
+from app.features.conversations.application.interfaces.message_repository import (
+    MessageRepository,
 )
 from app.features.conversations.infrastructure.persistence.models import Message
 
@@ -17,15 +23,22 @@ if TYPE_CHECKING:
 
 class MessageService:
 
-    def __init__(self, uow: ConversationsUnitOfWork) -> None:
-        self._uow = uow
+    def __init__(
+        self,
+        session: AsyncSession,
+        conv_repo: ConversationRepository,
+        msg_repo: MessageRepository,
+    ) -> None:
+        self._session = session
+        self._conv_repo = conv_repo
+        self._msg_repo = msg_repo
 
     async def get_messages(
         self, conversation_id: uuid.UUID, user_id: uuid.UUID
     ) -> list[Message]:
         try:
             # Validate that the conversation exists, is active, and belongs to the user
-            conversation = await self._uow.conversations.get_by_id_and_user(
+            conversation = await self._conv_repo.get_by_id_and_user(
                 conversation_id, user_id
             )
             if conversation is None:
@@ -36,7 +49,7 @@ class MessageService:
                 ).warning("message.fetch.failed")
                 raise ConversationNotFoundError("Conversation not found")
 
-            return await self._uow.messages.list_by_conversation(
+            return await self._msg_repo.list_by_conversation(
                 conversation_id
             )
         except ConversationNotFoundError:
@@ -70,7 +83,7 @@ class MessageService:
                 sender=str(msg_sender),
             ).info("message.create.started")
 
-            conversation = await self._uow.conversations.get_by_id_and_user(
+            conversation = await self._conv_repo.get_by_id_and_user(
                 conversation_id, user_id
             )
             if conversation is None:
@@ -90,9 +103,9 @@ class MessageService:
                 conversation_id=conversation_id,
             )
 
-            await self._uow.messages.create(message)
-            await self._uow.commit()
-            await self._uow.refresh(message)
+            await self._msg_repo.create(message)
+            await self._session.commit()
+            await self._session.refresh(message)
 
             logger.bind(
                 conversation_id=str(conversation_id),
@@ -102,13 +115,16 @@ class MessageService:
             return message
         except ConversationNotFoundError:
             raise
+        except asyncio.CancelledError:
+            await self._session.rollback()
+            raise
         except Exception:
             logger.bind(
                 conversation_id=str(conversation_id),
                 user_id=str(user_id),
                 error_reason="database_error",
             ).exception("message.create.failed")
-            await self._uow.rollback()
+            await self._session.rollback()
             raise
 
     async def delete_message(
@@ -124,7 +140,7 @@ class MessageService:
                 user_id=str(user_id),
             ).info("message.delete.started")
 
-            conversation = await self._uow.conversations.get_by_id_and_user(
+            conversation = await self._conv_repo.get_by_id_and_user(
                 conversation_id, user_id
             )
             if conversation is None:
@@ -135,7 +151,7 @@ class MessageService:
                 ).warning("message.delete.failed")
                 raise ConversationNotFoundError("Conversation not found")
 
-            message = await self._uow.messages.get_by_id_and_conversation(
+            message = await self._msg_repo.get_by_id_and_conversation(
                 message_id, conversation_id
             )
             if message is None:
@@ -147,9 +163,9 @@ class MessageService:
                 ).warning("message.delete.failed")
                 raise MessageNotFoundError("Message not found")
 
-            await self._uow.messages.soft_delete(message)
-            await self._uow.commit()
-            await self._uow.refresh(message)
+            await self._msg_repo.soft_delete(message)
+            await self._session.commit()
+            await self._session.refresh(message)
 
             logger.bind(
                 message_id=str(message_id),
@@ -159,6 +175,9 @@ class MessageService:
             return message
         except (ConversationNotFoundError, MessageNotFoundError):
             raise
+        except asyncio.CancelledError:
+            await self._session.rollback()
+            raise
         except Exception:
             logger.bind(
                 message_id=str(message_id),
@@ -166,5 +185,5 @@ class MessageService:
                 user_id=str(user_id),
                 error_reason="database_error",
             ).exception("message.delete.failed")
-            await self._uow.rollback()
+            await self._session.rollback()
             raise

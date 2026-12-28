@@ -23,7 +23,8 @@ def test_default_concurrency_is_one(monkeypatch):
     assert settings.MAX_CONCURRENT_DOCUMENT_PROCESSING == 1
 
     direct_service = DocumentProcessingService(
-        uow_factory=MagicMock(),
+        session_factory=MagicMock(),
+        document_repo_factory=MagicMock(),
         storage=MagicMock(),
         knowledge_pipeline=MagicMock(),
     )
@@ -56,13 +57,15 @@ def test_env_override_is_respected(monkeypatch):
             )
             sem = wiring.get_processing_semaphore()
             svc1 = wiring.get_document_processing_service(
-                uow_factory=MagicMock(),
+                session_factory=MagicMock(),
+                document_repo_factory=MagicMock(),
                 storage=MagicMock(),
                 knowledge_pipeline=MagicMock(),
                 semaphore=sem,
             )
             svc2 = wiring.get_document_processing_service(
-                uow_factory=MagicMock(),
+                session_factory=MagicMock(),
+                document_repo_factory=MagicMock(),
                 storage=MagicMock(),
                 knowledge_pipeline=MagicMock(),
                 semaphore=wiring.get_processing_semaphore(),
@@ -98,7 +101,8 @@ async def test_two_tasks_cannot_run_concurrently_when_limit_is_one(monkeypatch):
             sem = wiring.get_processing_semaphore()
 
         service = DocumentProcessingService(
-            uow_factory=MagicMock(),
+            session_factory=MagicMock(),
+            document_repo_factory=MagicMock(),
             storage=MagicMock(),
             knowledge_pipeline=MagicMock(),
             semaphore=sem,
@@ -146,7 +150,8 @@ async def test_configured_limit_greater_than_one_allows_concurrent_execution(mon
             sem = wiring.get_processing_semaphore()
 
         service = DocumentProcessingService(
-            uow_factory=MagicMock(),
+            session_factory=MagicMock(),
+            document_repo_factory=MagicMock(),
             storage=MagicMock(),
             knowledge_pipeline=MagicMock(),
             semaphore=sem,

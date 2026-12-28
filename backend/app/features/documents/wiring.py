@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.rag.document_knowledge_service import DocumentKnowledgeService
 from app.core.config import settings
-from app.core.database import session_factory
+from app.core.database import session_factory as db_session_factory
 from app.core.dependencies import get_db
 from app.features.conversations.application.conversation_service import (
     ConversationService,
@@ -23,11 +23,11 @@ from app.features.documents.application.interfaces.conversation_operations impor
 from app.features.documents.application.interfaces.document_knowledge_pipeline import (
     DocumentKnowledgePipeline,
 )
+from app.features.documents.application.interfaces.document_repository import (
+    DocumentRepository,
+)
 from app.features.documents.application.interfaces.object_storage import (
     ObjectStorage,
-)
-from app.features.documents.application.interfaces.unit_of_work import (
-    DocumentUnitOfWork,
 )
 from app.features.documents.infrastructure.integrations.conversation_adapter import (
     ConversationAdapter,
@@ -35,8 +35,8 @@ from app.features.documents.infrastructure.integrations.conversation_adapter imp
 from app.features.documents.infrastructure.integrations.document_knowledge_pipeline_adapter import (
     DocumentKnowledgePipelineAdapter,
 )
-from app.features.documents.infrastructure.persistence.sqlalchemy_unit_of_work import (
-    SQLAlchemyDocumentUnitOfWork,
+from app.features.documents.infrastructure.persistence.sqlalchemy_document_repository import (
+    SQLAlchemyDocumentRepository,
 )
 from app.features.documents.infrastructure.storage.s3_storage_adapter import (
     S3StorageAdapter,
@@ -64,18 +64,18 @@ def get_object_storage() -> ObjectStorage:
     )
 
 
-def get_document_uow(
+def get_document_repository(
     session: AsyncSession = Depends(get_db),
-) -> DocumentUnitOfWork:
-    return SQLAlchemyDocumentUnitOfWork(session)
+) -> DocumentRepository:
+    return SQLAlchemyDocumentRepository(session)
 
 
-def get_processing_uow_factory() -> Callable[[], DocumentUnitOfWork]:
-    def factory() -> DocumentUnitOfWork:
-        session = session_factory()
-        return SQLAlchemyDocumentUnitOfWork(session, manage_session=True)
+def get_processing_session_factory() -> Callable[[], AsyncSession]:
+    return db_session_factory
 
-    return factory
+
+def get_processing_repository_factory() -> Callable[[AsyncSession], DocumentRepository]:
+    return SQLAlchemyDocumentRepository
 
 
 def get_conversation_operations(
@@ -89,7 +89,8 @@ def get_document_knowledge_pipeline() -> DocumentKnowledgePipeline:
 
 
 def get_document_service(
-    uow: DocumentUnitOfWork = Depends(get_document_uow),
+    session: AsyncSession = Depends(get_db),
+    document_repo: DocumentRepository = Depends(get_document_repository),
     storage: ObjectStorage = Depends(get_object_storage),
     conversation_ops: ConversationOperations = Depends(
         get_conversation_operations
@@ -99,7 +100,8 @@ def get_document_service(
     ),
 ) -> DocumentService:
     return DocumentService(
-        uow=uow,
+        session=session,
+        document_repo=document_repo,
         storage=storage,
         conversation_ops=conversation_ops,
         knowledge_pipeline=knowledge_pipeline,
@@ -107,8 +109,11 @@ def get_document_service(
 
 
 def get_document_processing_service(
-    uow_factory: Callable[[], DocumentUnitOfWork] = Depends(
-        get_processing_uow_factory
+    session_factory: Callable[[], AsyncSession] = Depends(
+        get_processing_session_factory
+    ),
+    document_repo_factory: Callable[[AsyncSession], DocumentRepository] = Depends(
+        get_processing_repository_factory
     ),
     storage: ObjectStorage = Depends(get_object_storage),
     knowledge_pipeline: DocumentKnowledgePipeline = Depends(
@@ -117,7 +122,8 @@ def get_document_processing_service(
     semaphore: asyncio.Semaphore = Depends(get_processing_semaphore),
 ) -> DocumentProcessingService:
     return DocumentProcessingService(
-        uow_factory=uow_factory,
+        session_factory=session_factory,
+        document_repo_factory=document_repo_factory,
         storage=storage,
         knowledge_pipeline=knowledge_pipeline,
         semaphore=semaphore,

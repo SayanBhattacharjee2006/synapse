@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 from datetime import datetime, timezone, timedelta
 from unittest.mock import AsyncMock, MagicMock
@@ -138,12 +139,13 @@ async def test_sqlalchemy_user_repository_operations():
 
 
 # ==============================================================================
-# 9 & 10. Database Commit and Rollback (SQLAlchemyUserRepository.create)
+# 9 & 10. Database Commit and Rollback Ownership (AuthService vs Repository)
 # ==============================================================================
 
 @pytest.mark.asyncio
-async def test_sqlalchemy_user_repository_create_commit():
+async def test_sqlalchemy_user_repository_create_flushes_without_commit_or_rollback():
     session = AsyncMock()
+    session.add = MagicMock()
     repo = SQLAlchemyUserRepository(session)
 
     user = User(
@@ -157,13 +159,15 @@ async def test_sqlalchemy_user_repository_create_commit():
     session.add.assert_called_once_with(user)
     session.flush.assert_awaited_once()
     session.refresh.assert_awaited_once_with(user)
-    session.commit.assert_awaited_once()
+    session.commit.assert_not_awaited()
+    session.rollback.assert_not_awaited()
     assert created == user
 
 
 @pytest.mark.asyncio
-async def test_sqlalchemy_user_repository_create_rollback_on_failure():
+async def test_sqlalchemy_user_repository_create_propagates_flush_error_without_rollback():
     session = AsyncMock()
+    session.add = MagicMock()
     session.flush.side_effect = IntegrityError("statement", "params", Exception("duplicate key"))
     repo = SQLAlchemyUserRepository(session)
 
@@ -177,7 +181,8 @@ async def test_sqlalchemy_user_repository_create_rollback_on_failure():
         await repo.create(user)
 
     session.add.assert_called_once_with(user)
-    session.rollback.assert_awaited_once()
+    session.commit.assert_not_awaited()
+    session.rollback.assert_not_awaited()
 
 
 # ==============================================================================
@@ -187,6 +192,7 @@ async def test_sqlalchemy_user_repository_create_rollback_on_failure():
 @pytest.mark.asyncio
 async def test_auth_service_register_success():
     user_repo = AsyncMock(spec=UserRepository)
+    session = AsyncMock()
 
     saved_user = None
 
@@ -210,6 +216,7 @@ async def test_auth_service_register_success():
         user_repo=user_repo,
         password_hasher=hasher,
         token_service=token_svc,
+        session=session,
     )
 
     create_data = UserCreate(
@@ -226,12 +233,15 @@ async def test_auth_service_register_success():
     assert response.token_type == "bearer"
 
     user_repo.create.assert_awaited_once()
+    session.commit.assert_awaited_once()
+    session.rollback.assert_not_awaited()
     hasher.hash.assert_called_once_with("securePassword123")
 
 
 @pytest.mark.asyncio
 async def test_auth_service_register_duplicate_user_triggers_rollback():
     user_repo = AsyncMock(spec=UserRepository)
+    session = AsyncMock()
     # Simulate unique constraint violation from repository
     user_repo.create.side_effect = IntegrityError("statement", "params", Exception("duplicate key"))
 
@@ -244,6 +254,7 @@ async def test_auth_service_register_duplicate_user_triggers_rollback():
         user_repo=user_repo,
         password_hasher=hasher,
         token_service=token_svc,
+        session=session,
     )
 
     create_data = UserCreate(
@@ -259,6 +270,43 @@ async def test_auth_service_register_duplicate_user_triggers_rollback():
     assert exc_info.value.detail == "User already exists"
 
     user_repo.create.assert_awaited_once()
+    session.commit.assert_not_awaited()
+    session.rollback.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_auth_service_register_cancellation_rolls_back_session():
+    user_repo = AsyncMock(spec=UserRepository)
+    session = AsyncMock()
+    session.commit.side_effect = asyncio.CancelledError()
+
+    async def fake_create(user):
+        user.id = uuid.uuid4()
+        return user
+
+    user_repo.create.side_effect = fake_create
+
+    hasher = MagicMock(spec=PasswordHasher)
+    hasher.hash.return_value = "hashed_pass"
+    token_svc = MagicMock(spec=TokenService)
+
+    auth_service = AuthService(
+        user_repo=user_repo,
+        password_hasher=hasher,
+        token_service=token_svc,
+        session=session,
+    )
+
+    create_data = UserCreate(
+        email="cancel@example.com",
+        password="securePassword123",
+        display_name="Cancel User",
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await auth_service.register_user(create_data)
+
+    session.rollback.assert_awaited_once()
 
 
 # ==============================================================================
@@ -291,6 +339,7 @@ async def test_auth_service_login_success():
         user_repo=user_repo,
         password_hasher=hasher,
         token_service=token_svc,
+        session=AsyncMock(),
     )
 
     login_data = UserLogin(email="user@example.com", password="correct_password")
@@ -323,6 +372,7 @@ async def test_auth_service_login_invalid_password():
         user_repo=user_repo,
         password_hasher=hasher,
         token_service=token_svc,
+        session=AsyncMock(),
     )
 
     login_data = UserLogin(email="user@example.com", password="wrong_password")
@@ -346,6 +396,7 @@ async def test_auth_service_login_nonexistent_user():
         user_repo=user_repo,
         password_hasher=hasher,
         token_service=token_svc,
+        session=AsyncMock(),
     )
 
     login_data = UserLogin(email="unknown@example.com", password="anypassword")

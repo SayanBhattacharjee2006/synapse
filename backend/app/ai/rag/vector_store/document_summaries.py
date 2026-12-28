@@ -3,7 +3,10 @@ import uuid
 
 from qdrant_client import models
 
-from app.ai.rag.embeddings import get_dense_embeddings
+from app.ai.rag.embeddings import (
+    get_dense_embeddings,
+    validate_embedding_input_bounds,
+)
 from app.ai.rag.summarization.formatter import format_document_profile
 from app.contracts.document_profile import DocumentProfile
 from app.ai.rag.vector_store.client import client
@@ -43,6 +46,7 @@ async def store_document_summary(
     ).info("qdrant.summary.upsert.started")
 
     formatted_document_profile = format_document_profile(profile)
+    validate_embedding_input_bounds(formatted_document_profile)
 
     dense_vector = await get_dense_embeddings().aembed_query(
         formatted_document_profile

@@ -1,6 +1,6 @@
 import asyncio
 import os
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 import uuid
 
 from langchain_core.documents import Document as LangchainDocument
@@ -60,18 +60,39 @@ class _FakeDocumentRepo:
             self.document.error_message = error_message
 
 
-class _FakeUoW:
-    def __init__(self, repo: _FakeDocumentRepo) -> None:
-        self.documents = repo
+class _FakeBeginTransaction:
+    def __init__(self, session) -> None:
+        self._session = session
 
     async def __aenter__(self):
         return self
 
-    async def __aexit__(self, *_exc):
+    async def __aexit__(self, exc_type, *_exc):
+        if exc_type is not None:
+            self._session.rolled_back = True
+        else:
+            self._session.committed = True
         return False
 
-    async def commit(self):
-        return None
+
+class _FakeAsyncSession:
+    def __init__(self, active_tracker: list | None = None) -> None:
+        self._active_tracker = active_tracker
+        self.committed = False
+        self.rolled_back = False
+
+    def begin(self):
+        return _FakeBeginTransaction(self)
+
+    async def __aenter__(self):
+        if self._active_tracker is not None:
+            self._active_tracker.append(self)
+        return self
+
+    async def __aexit__(self, *_exc):
+        if self._active_tracker is not None:
+            self._active_tracker.pop()
+        return False
 
 
 def _make_doc() -> Document:
@@ -99,9 +120,11 @@ async def test_temp_file_removed_immediately_after_parsing_and_chunking():
     repo = _FakeDocumentRepo(doc)
     observed_temp_paths: list[str] = []
     lifecycle_states: list[tuple[str, bool]] = []
+    active_sessions: list[_FakeAsyncSession] = []
 
     class _FakeStorage:
         async def download_file(self, _key: str, destination_path: str) -> str:
+            assert len(active_sessions) == 0
             with open(destination_path, "wb") as f:
                 f.write(b"raw pdf bytes")
             observed_temp_paths.append(destination_path)
@@ -109,6 +132,7 @@ async def test_temp_file_removed_immediately_after_parsing_and_chunking():
             return destination_path
 
     async def fake_load_and_chunk(**kwargs):
+        assert len(active_sessions) == 0
         file_path = kwargs["file_path"]
         lifecycle_states.append(("during_parse_chunk", os.path.exists(file_path)))
         return [
@@ -119,19 +143,23 @@ async def test_temp_file_removed_immediately_after_parsing_and_chunking():
         ]
 
     async def fake_ingest(_chunks):
+        assert len(active_sessions) == 0
         lifecycle_states.append(("during_ingest", os.path.exists(observed_temp_paths[0])))
 
     async def fake_profile(_chunks):
+        assert len(active_sessions) == 0
         lifecycle_states.append(("during_profile", os.path.exists(observed_temp_paths[0])))
         return DocumentProfile(summary="Summary", topics=["Topic"])
 
     async def fake_store_summary(**_kwargs):
+        assert len(active_sessions) == 0
         lifecycle_states.append(("during_store_summary", os.path.exists(observed_temp_paths[0])))
 
     knowledge_service = DocumentKnowledgeService()
     pipeline = DocumentKnowledgePipelineAdapter(knowledge_service)
     proc = DocumentProcessingService(
-        uow_factory=lambda: _FakeUoW(repo),
+        session_factory=lambda: _FakeAsyncSession(active_sessions),
+        document_repo_factory=lambda _session: repo,
         storage=_FakeStorage(),
         knowledge_pipeline=pipeline,
     )
@@ -176,7 +204,8 @@ async def test_temp_file_removed_when_download_or_write_fails(download_exc):
             raise download_exc
 
     proc = DocumentProcessingService(
-        uow_factory=lambda: _FakeUoW(repo),
+        session_factory=lambda: _FakeAsyncSession(),
+        document_repo_factory=lambda _session: repo,
         storage=_FailingStorage(),
         knowledge_pipeline=DocumentKnowledgePipelineAdapter(DocumentKnowledgeService()),
     )
@@ -214,7 +243,8 @@ async def test_temp_file_removed_when_parsing_or_chunking_fails(failure_point):
         return []
 
     proc = DocumentProcessingService(
-        uow_factory=lambda: _FakeUoW(repo),
+        session_factory=lambda: _FakeAsyncSession(),
+        document_repo_factory=lambda _session: repo,
         storage=_FakeStorage(),
         knowledge_pipeline=DocumentKnowledgePipelineAdapter(DocumentKnowledgeService()),
     )
@@ -264,7 +294,8 @@ async def test_temp_file_and_qdrant_cleaned_on_downstream_failures(stage):
     mock_del_summary = AsyncMock()
 
     proc = DocumentProcessingService(
-        uow_factory=lambda: _FakeUoW(repo),
+        session_factory=lambda: _FakeAsyncSession(),
+        document_repo_factory=lambda _session: repo,
         storage=_FakeStorage(),
         knowledge_pipeline=DocumentKnowledgePipelineAdapter(DocumentKnowledgeService()),
     )
@@ -309,7 +340,8 @@ async def test_temp_file_removed_on_processing_cancellation():
         return []
 
     proc = DocumentProcessingService(
-        uow_factory=lambda: _FakeUoW(repo),
+        session_factory=lambda: _FakeAsyncSession(),
+        document_repo_factory=lambda _session: repo,
         storage=_FakeStorage(),
         knowledge_pipeline=DocumentKnowledgePipelineAdapter(DocumentKnowledgeService()),
     )
@@ -328,10 +360,70 @@ async def test_temp_file_removed_on_processing_cancellation():
 
 def test_cleanup_temp_file_safe_when_missing_or_none():
     doc = _make_doc()
+    repo = _FakeDocumentRepo(doc)
     proc = DocumentProcessingService(
-        uow_factory=lambda: _FakeUoW(_FakeDocumentRepo(doc)),
+        session_factory=lambda: _FakeAsyncSession(),
+        document_repo_factory=lambda _session: repo,
         storage=AsyncMock(),
         knowledge_pipeline=AsyncMock(),
     )
     proc._cleanup_temp_file(None)
     proc._cleanup_temp_file(f"/nonexistent-dir-{uuid.uuid4()}/missing.pdf")
+
+
+@pytest.mark.asyncio
+async def test_oversized_summary_profile_triggers_app_error_handling_and_cleanup():
+    from app.ai.rag.vector_store import document_summaries as ds_module
+
+    doc = _make_doc()
+    repo = _FakeDocumentRepo(doc)
+    observed_paths: list[str] = []
+
+    class _FakeStorage:
+        async def download_file(self, _key: str, destination_path: str) -> str:
+            observed_paths.append(destination_path)
+            with open(destination_path, "wb") as f:
+                f.write(b"body")
+            return destination_path
+
+    oversized_profile = DocumentProfile(
+        summary="summary word " * 900,  # > 8191 UTF-8 bytes
+        topics=["huge"],
+    )
+    mock_embed = MagicMock()
+    mock_embed.aembed_query = AsyncMock()
+    mock_del_chunks = AsyncMock()
+    mock_del_summary = AsyncMock()
+
+    proc = DocumentProcessingService(
+        session_factory=lambda: _FakeAsyncSession(),
+        document_repo_factory=lambda _session: repo,
+        storage=_FakeStorage(),
+        knowledge_pipeline=DocumentKnowledgePipelineAdapter(DocumentKnowledgeService()),
+    )
+
+    with (
+        patch.object(
+            dks_module,
+            "load_and_chunk_document",
+            AsyncMock(return_value=[LangchainDocument(page_content="x", metadata={})]),
+        ),
+        patch.object(dks_module, "ingest_document", AsyncMock()),
+        patch.object(
+            dks_module,
+            "generate_document_profile",
+            AsyncMock(return_value=oversized_profile),
+        ),
+        patch.object(ds_module, "get_dense_embeddings", return_value=mock_embed),
+        patch.object(dks_module, "delete_document_chunks", mock_del_chunks),
+        patch.object(dks_module, "delete_document_summary", mock_del_summary),
+    ):
+        await proc.process_document_by_id(doc.id)
+
+    mock_embed.aembed_query.assert_not_awaited()
+    mock_del_chunks.assert_awaited_once_with(doc.id)
+    mock_del_summary.assert_awaited_once_with(doc.id)
+    assert not os.path.exists(observed_paths[0])
+    assert doc.processing_status == ProcessingStatusEnum.failed
+    assert doc.error_message is not None
+    assert "exceeds safe byte bound" in doc.error_message

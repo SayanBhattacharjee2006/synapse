@@ -1,9 +1,12 @@
+import asyncio
 from datetime import datetime, timezone
 from typing import Any
 import uuid
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.logging import logger
+from app.features.documents.application.constants import ALLOWED_EXTENSIONS
 from app.features.documents.application.enums import (
     ProcessingStatusEnum,
     UploadStatusEnum,
@@ -19,25 +22,26 @@ from app.features.documents.application.interfaces.conversation_operations impor
 from app.features.documents.application.interfaces.document_knowledge_pipeline import (
     DocumentKnowledgePipeline,
 )
+from app.features.documents.application.interfaces.document_repository import (
+    DocumentRepository,
+)
 from app.features.documents.application.interfaces.object_storage import (
     ObjectStorage,
 )
-from app.features.documents.application.interfaces.unit_of_work import (
-    DocumentUnitOfWork,
-)
-from app.features.documents.application.constants import ALLOWED_EXTENSIONS
 
 
 class DocumentService:
 
     def __init__(
         self,
-        uow: DocumentUnitOfWork,
+        session: AsyncSession,
+        document_repo: DocumentRepository,
         storage: ObjectStorage,
         conversation_ops: ConversationOperations,
         knowledge_pipeline: DocumentKnowledgePipeline,
     ) -> None:
-        self._uow = uow
+        self._session = session
+        self._documents = document_repo
         self._storage = storage
         self._conversation_ops = conversation_ops
         self._knowledge_pipeline = knowledge_pipeline
@@ -99,18 +103,25 @@ class DocumentService:
         )
 
         # 7. Create document record via repository with pending status
-        await self._uow.documents.create_document(
-            document_id=document_id,
-            user_id=user_id,
-            conversation_id=conversation_id,
-            filename=filename,
-            mime_type=content_type,
-            file_size=file_size,
-            s3_key=s3_key,
-            upload_status=UploadStatusEnum.pending,
-            processing_status=ProcessingStatusEnum.pending,
-        )
-        await self._uow.commit()
+        try:
+            await self._documents.create_document(
+                document_id=document_id,
+                user_id=user_id,
+                conversation_id=conversation_id,
+                filename=filename,
+                mime_type=content_type,
+                file_size=file_size,
+                s3_key=s3_key,
+                upload_status=UploadStatusEnum.pending,
+                processing_status=ProcessingStatusEnum.pending,
+            )
+            await self._session.commit()
+        except asyncio.CancelledError:
+            await self._session.rollback()
+            raise
+        except Exception:
+            await self._session.rollback()
+            raise
 
         logger.bind(
             document_id=str(document_id),
@@ -137,7 +148,7 @@ class DocumentService:
             user_id=str(user_id),
         ).info("document.upload_confirm.started")
 
-        document = await self._uow.documents.get_by_id_and_owner(
+        document = await self._documents.get_by_id_and_owner(
             document_id, conversation_id, user_id
         )
         if document is None:
@@ -147,7 +158,7 @@ class DocumentService:
         if document.upload_status == UploadStatusEnum.completed:
             return document
 
-        # Verify object exists in S3
+        # Verify object exists in S3 outside database write transaction
         try:
             metadata = await self._storage.get_object_metadata(document.s3_key)
         except ObjectNotFoundError as e:
@@ -164,28 +175,35 @@ class DocumentService:
                 f"Uploaded file size ({actual_size}) exceeds maximum allowed limit"
             )
 
-        # Update document upload state via repository
         content_type = metadata.get("content_type") or document.mime_type
         confirmed_at = datetime.now(timezone.utc)
-        await self._uow.documents.update_upload_status(
-            document_id=document_id,
-            status=UploadStatusEnum.completed,
-            confirmed_at=confirmed_at,
-            file_size=actual_size,
-            mime_type=content_type,
-        )
 
-        # Synchronize conversation document count using absolute count
-        active_count = await self._uow.documents.count_by_conversation(
-            conversation_id
-        )
-        await self._conversation_ops.set_document_count(
-            conversation_id, user_id, active_count
-        )
+        # Single atomic transaction for document upload confirmation and conversation count
+        try:
+            await self._documents.update_upload_status(
+                document_id=document_id,
+                status=UploadStatusEnum.completed,
+                confirmed_at=confirmed_at,
+                file_size=actual_size,
+                mime_type=content_type,
+            )
 
-        await self._uow.commit()
+            active_count = await self._documents.count_by_conversation(
+                conversation_id
+            )
+            await self._conversation_ops.set_document_count(
+                conversation_id, user_id, active_count
+            )
 
-        refreshed = await self._uow.documents.get_by_id(document_id)
+            await self._session.commit()
+        except asyncio.CancelledError:
+            await self._session.rollback()
+            raise
+        except Exception:
+            await self._session.rollback()
+            raise
+
+        refreshed = await self._documents.get_by_id(document_id)
         assert refreshed is not None
 
         logger.bind(
@@ -205,7 +223,7 @@ class DocumentService:
             conversation_id, user_id
         )
 
-        document = await self._uow.documents.get_by_id_and_owner(
+        document = await self._documents.get_by_id_and_owner(
             document_id, conversation_id, user_id
         )
         if document is None:
@@ -222,7 +240,7 @@ class DocumentService:
             conversation_id, user_id
         )
 
-        return await self._uow.documents.list_by_conversation(
+        return await self._documents.list_by_conversation(
             conversation_id, user_id
         )
 
@@ -238,34 +256,44 @@ class DocumentService:
             user_id=str(user_id),
         ).info("document.delete.started")
 
-        document = await self._uow.documents.get_by_id_and_owner(
+        document = await self._documents.get_by_id_and_owner(
             document_id, conversation_id, user_id, include_soft_deleted=True
         )
         if document is None:
             raise DocumentNotFoundError(f"Document '{document_id}' not found")
 
-        # 1. Prevent new processing claims by marking is_deleted = True and committing
+        # Phase 1: Prevent new processing claims by marking is_deleted = True and committing
         if not document.is_deleted:
-            await self._uow.documents.mark_deletion_started(document_id)
-            await self._uow.commit()
+            try:
+                await self._documents.mark_deletion_started(document_id)
+                await self._session.commit()
+            except asyncio.CancelledError:
+                await self._session.rollback()
+                raise
+            except Exception:
+                await self._session.rollback()
+                raise
 
-        # 2. Delete indexed knowledge from Qdrant (chunks & summary). Propagate failures!
+        # External cleanup (Qdrant & S3); Phase 1 soft-delete persists if these fail
         await self._knowledge_pipeline.delete_document_knowledge(document_id)
-
-        # 3. Delete file object from S3 (idempotent)
         await self._storage.delete_object(document.s3_key)
 
-        # 4. Synchronize conversation document count using absolute count
-        active_count = await self._uow.documents.count_by_conversation(
-            conversation_id
-        )
-        await self._conversation_ops.set_document_count(
-            conversation_id, user_id, active_count
-        )
-
-        # 5. Physical deletion of PostgreSQL document record only after all cleanups succeed
-        await self._uow.documents.hard_delete(document_id)
-        await self._uow.commit()
+        # Phase 2: Atomically synchronize conversation count and physically delete DB record
+        try:
+            active_count = await self._documents.count_by_conversation(
+                conversation_id
+            )
+            await self._conversation_ops.set_document_count(
+                conversation_id, user_id, active_count
+            )
+            await self._documents.hard_delete(document_id)
+            await self._session.commit()
+        except asyncio.CancelledError:
+            await self._session.rollback()
+            raise
+        except Exception:
+            await self._session.rollback()
+            raise
 
         logger.bind(document_id=str(document_id)).info(
             "document.delete.completed"

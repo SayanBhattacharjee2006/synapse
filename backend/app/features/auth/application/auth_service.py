@@ -1,6 +1,8 @@
+import asyncio
 import uuid
 from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.logging import logger
 from app.features.auth.application.interfaces.password_hasher import PasswordHasher
 from app.features.auth.application.interfaces.token_service import TokenService
@@ -20,10 +22,12 @@ class AuthService:
         user_repo: UserRepository,
         password_hasher: PasswordHasher,
         token_service: TokenService,
+        session: AsyncSession,
     ) -> None:
         self._user_repo = user_repo
         self._password_hasher = password_hasher
         self._token_service = token_service
+        self._session = session
 
     @property
     def token_service(self) -> TokenService:
@@ -121,8 +125,10 @@ class AuthService:
             )
 
             await self._user_repo.create(user)
+            await self._session.commit()
 
         except IntegrityError:
+            await self._session.rollback()
             logger.bind(
                 email=email,
                 error_reason="user_already_exists",
@@ -132,7 +138,11 @@ class AuthService:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="User already exists",
             )
+        except asyncio.CancelledError:
+            await self._session.rollback()
+            raise
         except Exception:
+            await self._session.rollback()
             logger.bind(
                 email=email,
             ).exception("auth.register.error")

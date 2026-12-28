@@ -39,9 +39,11 @@ def get_auth_service(
     user_repo: UserRepository = Depends(get_user_repository),
     password_hasher: PasswordHasher = Depends(get_password_hasher),
     token_service: TokenService = Depends(get_token_service),
+    session: AsyncSession = Depends(get_db),
 ) -> AuthService:
     return AuthService(
         user_repo=user_repo,
         password_hasher=password_hasher,
         token_service=token_service,
+        session=session,
     )

@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from functools import lru_cache
 import time
 
@@ -6,14 +7,37 @@ from langchain_openai import OpenAIEmbeddings
 from app.core.logging import logger
 
 DENSE_EMBEDDING_MODEL = "text-embedding-3-small"
+MAX_EMBEDDING_INPUT_TOKENS = 8191
 
 
 @lru_cache(maxsize=1)
 def get_dense_embeddings():
-    return OpenAIEmbeddings(model=DENSE_EMBEDDING_MODEL)
+    # Document chunks are bounded by RAG_CHUNK_SIZE (1000 chars <= 4000 UTF-8 bytes),
+    # well below the 8191-token ceiling, avoiding cl100k_base initialization overhead.
+    return OpenAIEmbeddings(
+        model=DENSE_EMBEDDING_MODEL,
+        check_embedding_ctx_length=False,
+    )
+
+
+def validate_embedding_input_bounds(inputs: str | Sequence[str]) -> None:
+    """Reject inputs whose UTF-8 byte length cannot be guaranteed <= 8,191 tokens."""
+    texts = (inputs,) if isinstance(inputs, str) else inputs
+    for idx, text in enumerate(texts):
+        if len(text) > 2047 and len(text.encode("utf-8")) > MAX_EMBEDDING_INPUT_TOKENS:
+            if isinstance(inputs, str):
+                raise ValueError(
+                    f"Embedding input exceeds safe byte bound "
+                    f"({MAX_EMBEDDING_INPUT_TOKENS} max tokens)"
+                )
+            raise ValueError(
+                f"Embedding input at index {idx} exceeds safe byte bound "
+                f"({MAX_EMBEDDING_INPUT_TOKENS} max tokens)"
+            )
 
 
 async def embed_chunks_in_batches(texts: list[str], batch_size: int = 32):
+    validate_embedding_input_bounds(texts)
     dense_vectors = []
 
     logger.bind(chunk_count=len(texts)).info("document.embedding.started")

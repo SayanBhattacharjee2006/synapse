@@ -51,12 +51,26 @@ async def _gather_bounded(
     return [task.result() for task in tasks]
 
 
+def _group_atomic_token_units(tokens: list) -> list[list]:
+    """Group each non-empty token with any trailing empty padding tokens."""
+    units: list[list] = []
+    for tok in tokens:
+        if tok == "" and units:
+            units[-1].append(tok)
+        else:
+            units.append([tok])
+    return units
+
+
 def _split_oversized_summaries(
     summaries: list[IntermediateSummary],
     max_single_tokens: int,
     split_trigger_tokens: int,
 ) -> list[IntermediateSummary]:
-    """Split summaries exceeding the safe prompt ceiling along token boundaries without dropping text."""
+    """Split summaries exceeding the safe prompt ceiling along complete token units without dropping text."""
+    if max_single_tokens <= 0:
+        raise ValueError("max_single_tokens must be positive.")
+
     tokenizer = get_tokenizer()
     result: list[IntermediateSummary] = []
 
@@ -66,11 +80,33 @@ def _split_oversized_summaries(
             result.append(item)
             continue
 
-        for start in range(0, len(token_ids), max_single_tokens):
-            piece_tokens = token_ids[start : start + max_single_tokens]
-            piece_text = tokenizer.decode(piece_tokens)
+        units = _group_atomic_token_units(token_ids)
+        pos = 0
+        n_units = len(units)
+        while pos < n_units:
+            end = pos + 1
+            token_budget = len(units[pos])
+            while (
+                end < n_units
+                and token_budget + len(units[end]) <= max_single_tokens
+            ):
+                token_budget += len(units[end])
+                end += 1
+
+            while end - pos > 1:
+                candidate_text = tokenizer.decode(
+                    [tok for unit in units[pos:end] for tok in unit]
+                )
+                if len(tokenizer.encode(candidate_text)) <= max_single_tokens:
+                    break
+                end -= 1
+
+            piece_text = tokenizer.decode(
+                [tok for unit in units[pos:end] for tok in unit]
+            )
             if piece_text.strip():
                 result.append(IntermediateSummary(summary=piece_text))
+            pos = end
 
     return result
 
