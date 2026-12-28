@@ -83,8 +83,11 @@ class S3StorageAdapter(ObjectStorage):
                     async with aiofiles.open(
                         destination_path, "wb"
                     ) as file_handle:
-                        while chunk := await stream.read(DOWNLOAD_CHUNK_SIZE):
-                            await file_handle.write(chunk)
+                        async for chunk in stream.content.iter_chunked(
+                            DOWNLOAD_CHUNK_SIZE
+                        ):
+                            if chunk:
+                                await file_handle.write(chunk)
                 return destination_path
             except ClientError as e:
                 _remove_partial_file(destination_path)
