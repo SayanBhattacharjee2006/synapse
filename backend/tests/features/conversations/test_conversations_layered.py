@@ -478,64 +478,8 @@ async def test_repositories_do_not_independently_commit():
 
 
 # ==============================================================================
-# 18-20. Compatibility Verification
+# 18-20. Model Discovery & Cross-Module Contract Verification
 # ==============================================================================
-
-def test_compatibility_existing_imports():
-    # 1. Models import
-    from app.features.conversations.models import (
-        Conversation as CompatConv,
-        Message as CompatMsg,
-        SenderEnum as CompatSender,
-    )
-    from app.features.conversations.infrastructure.persistence.models import (
-        Conversation as CanonConv,
-        Message as CanonMsg,
-    )
-    from app.features.conversations.application.enums import (
-        SenderEnum as CanonSender,
-    )
-
-    assert CompatConv is CanonConv
-    assert CompatMsg is CanonMsg
-    assert CompatSender is CanonSender
-
-    # 2. Schemas import
-    from app.features.conversations.schemas import (
-        ConversationCreate,
-        ConversationResponse,
-        ConversationUpdate,
-        MessageCreate,
-        MessageResponse,
-        SenderEnum,
-    )
-    assert SenderEnum is CanonSender
-
-    # 3. Router import
-    from app.features.conversations.router import router as compat_router
-    from app.features.conversations.presentation.router import router as canon_router
-    assert compat_router is canon_router
-
-    # 4. Service functions import
-    from app.features.conversations.service import (
-        create_conversations,
-        create_message,
-        delete_conversation,
-        delete_message,
-        get_all_conversations,
-        get_conversation_by_id,
-        get_messages,
-        update_conversations,
-    )
-    assert callable(create_conversations)
-    assert callable(create_message)
-    assert callable(delete_conversation)
-    assert callable(delete_message)
-    assert callable(get_all_conversations)
-    assert callable(get_conversation_by_id)
-    assert callable(get_messages)
-    assert callable(update_conversations)
-
 
 def test_alembic_model_discovery():
     from app.features.conversations.infrastructure.persistence.models import (
@@ -576,9 +520,6 @@ def test_alembic_model_discovery():
 
 
 def test_auth_imports_remain_functional():
-    from app.features.auth.model import User
-    from app.features.auth.dependencies import get_current_user
-
     assert hasattr(User, "conversations")
     assert callable(get_current_user)
 

@@ -6,18 +6,18 @@ class Settings(BaseSettings):
     # Database
     DATABASE_URL:PostgresDsn
 
-    # LangSmith
-    LANGCHAIN_TRACING_V2:bool
-    LANGCHAIN_ENDPOINT:str
-    LANGCHAIN_API_KEY:str
-    LANGCHAIN_PROJECT:str
+    # LangSmith (optional for application startup; read by LangChain/LangSmith via environment)
+    LANGCHAIN_TRACING_V2: bool = False
+    LANGCHAIN_ENDPOINT: str | None = None
+    LANGCHAIN_API_KEY: str | None = None
+    LANGCHAIN_PROJECT: str | None = None
 
     # LLM
-    OPENAI_API_KEY:str
+    OPENAI_API_KEY: str
 
     # App
-    APP_ENV:str
-    TEST_DATABASE_URL:PostgresDsn
+    APP_ENV: str
+    TEST_DATABASE_URL: PostgresDsn | None = None
 
     SECRET_KEY:str | None = None
     ALGORITHM:str = "HS256"
@@ -66,7 +66,7 @@ class Settings(BaseSettings):
     SENTRY_DSN: str | None = None
     SENTRY_ENVIRONMENT: str = "development"
 
-    EVAL_CONVO_ID: str
+    EVAL_CONVO_ID: str | None = None
     
     @model_validator(mode="after")
     def validate_auth_settings(self):

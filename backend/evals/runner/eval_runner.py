@@ -6,7 +6,7 @@ from loguru import logger
 
 from app.ai.graph.graph import get_graph
 from app.core.config import settings
-from app.features.chat.chat_eval.service import run_evaluation
+from evals.chat_eval.service import run_evaluation
 
 from ..evaluators.answer_evaluator.answer_evaluation import answer_evaluation
 from ..evaluators.graph_evaluator.graph_evaluator import validate_graph_execution

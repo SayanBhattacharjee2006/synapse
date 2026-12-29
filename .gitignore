@@ -45,5 +45,9 @@ htmlcov/
 # Alembic
 *.pyc
 
-
+# Logs
 log
+
+# Evaluation results (retain baseline)
+backend/evals/results/*.json
+!backend/evals/results/evaluation_2026-12-26_13-37-41.json

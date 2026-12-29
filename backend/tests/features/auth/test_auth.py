@@ -527,82 +527,12 @@ async def test_auth_router_endpoints():
 
 
 # ==============================================================================
-# 12. Auth Import Compatibility Verification
-# ==============================================================================
-
-def test_auth_backward_compatibility_imports():
-    # 1. Model import
-    from app.features.auth.model import User as CompatUser
-    from app.features.auth.infrastructure.persistence.models import User as CanonUser
-    assert CompatUser is CanonUser
-
-    # 2. Router import
-    from app.features.auth.router import router as compat_router
-    from app.features.auth.presentation.router import router as canon_router
-    assert compat_router is canon_router
-
-    # 3. Dependencies import
-    from app.features.auth.dependencies import (
-        get_current_user as compat_get_user,
-        oauth2_scheme as compat_oauth,
-        credentials_exception as compat_exc,
-    )
-    from app.features.auth.presentation.dependencies import (
-        get_current_user as canon_get_user,
-        oauth2_scheme as canon_oauth,
-        credentials_exception as canon_exc,
-    )
-    assert compat_get_user is canon_get_user
-    assert compat_oauth is canon_oauth
-    assert compat_exc is canon_exc
-
-    # 4. Schemas import
-    from app.features.auth.schemas import (
-        UserCreate as CompatUC,
-        UserLogin as CompatUL,
-        UserResponse as CompatUR,
-        TokenResponse as CompatTR,
-        AuthResponse as CompatAR,
-    )
-    from app.features.auth.presentation.schemas import (
-        UserCreate as CanonUC,
-        UserLogin as CanonUL,
-        UserResponse as CanonUR,
-        TokenResponse as CanonTR,
-        AuthResponse as CanonAR,
-    )
-    assert CompatUC is CanonUC
-    assert CompatUL is CanonUL
-    assert CompatUR is CanonUR
-    assert CompatTR is CanonTR
-    assert CompatAR is CanonAR
-
-    # 5. Service import
-    from app.features.auth.service import (
-        register_user,
-        login_user,
-        authenticate_user,
-        get_user_by_id,
-        get_user_by_email,
-        AuthService as CompatAuthService,
-    )
-    assert callable(register_user)
-    assert callable(login_user)
-    assert callable(authenticate_user)
-    assert callable(get_user_by_id)
-    assert callable(get_user_by_email)
-    assert CompatAuthService is AuthService
-
-
-# ==============================================================================
 # Alembic Model Discovery Verification
 # ==============================================================================
 
 def test_alembic_user_model_discovery():
     from app.features.auth.infrastructure.persistence.models import User
-    from app.features.auth.model import User as LegacyUser
 
-    assert User is LegacyUser
     assert User.__tablename__ == "users"
 
     table = Base.metadata.tables.get("users")

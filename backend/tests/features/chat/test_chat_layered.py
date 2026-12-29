@@ -10,12 +10,10 @@ from fastapi import FastAPI, status
 from fastapi.testclient import TestClient
 import pytest
 
-from app.features.auth.dependencies import get_current_user
-from app.features.auth.model import User
+from app.features.auth.infrastructure.persistence.models import User
+from app.features.auth.presentation.dependencies import get_current_user
 from app.features.chat.application.chat_service import ChatService
 from app.features.chat.application.exceptions import (
-    ChatError,
-    ChatExecutionError,
     ConversationNotFoundError,
 )
 from app.features.chat.application.interfaces.chat_engine import ChatEngine
@@ -238,8 +236,6 @@ def test_06_no_direct_orm_imports_from_conversations():
     ]
 
     for py_file in chat_dir.rglob("*.py"):
-        if "chat_eval" in str(py_file):
-            continue
         with open(py_file, "r", encoding="utf-8") as f:
             tree = ast.parse(f.read(), filename=str(py_file))
         for node in ast.walk(tree):
@@ -733,8 +729,6 @@ def test_28_chatservice_has_no_direct_langgraph_dependency():
 def test_29_chat_does_not_import_conversation_or_message_orm_models():
     chat_dir = Path("app/features/chat")
     for p in chat_dir.rglob("*.py"):
-        if "chat_eval" in str(p):
-            continue
         with open(p, "r", encoding="utf-8") as f:
             tree = ast.parse(f.read(), filename=str(p))
         for node in ast.walk(tree):
@@ -815,7 +809,7 @@ def test_34_and_35_existing_chat_endpoint_and_frontend_streaming_compatible():
         has_uploaded_documents=False,
     )
 
-    async def fake_stream_chat(conversation_id, user_id, content):
+    async def fake_stream_chat(conversation_id, user_id, content, context=None):
         yield ChatEvent(
             event_type="status",
             data={"status": "routing", "message": "routing"},
@@ -851,17 +845,8 @@ def test_36_and_37_message_persistence_remains_in_conversations():
         assert "messages.create" not in content
 
 
-def test_38_langgraph_chat_engine_title_generation():
-    mock_graph = MagicMock()
-    mock_llm = AsyncMock()
-    mock_llm.ainvoke.return_value = MagicMock(content="Generated Title")
-
-    engine = LangGraphChatEngine(graph=mock_graph, llm=mock_llm)
-    title = pytest.run(engine.generate_title("What is the capital of France?")) if False else None
-
-
 @pytest.mark.asyncio
-async def test_39_langgraph_chat_engine_generate_title_async():
+async def test_38_langgraph_chat_engine_generate_title_async():
     mock_graph = MagicMock()
     mock_llm = AsyncMock()
     mock_llm.ainvoke.return_value = MagicMock(content="France Capital Query")

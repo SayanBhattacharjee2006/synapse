@@ -90,23 +90,22 @@ At a high level:
 User Query
     │
     ▼
-Query Embeddings
+Query Representation
     │
-    ├── Dense representation
-    ├── Sparse representation
-    └── Late-interaction representation
+    ├── OpenAI Dense Embeddings (text-embedding-3-small)
+    └── Qdrant Native BM25 Full-Text Query
     │
     ▼
-Document Summary Retrieval
+Document Summary Retrieval (document_summaries_v2)
     │
     ▼
 Candidate Document Filtering
     │
     ▼
-Chunk-Level Retrieval
+Chunk-Level Hybrid Retrieval (documents_v2)
     │
     ▼
-Ranking / Threshold Check
+Reciprocal Rank Fusion (RRF)
     │
     ▼
 Retrieved Context
@@ -117,7 +116,7 @@ LLM
 
 The document-summary stage is used to narrow the candidate document set before performing chunk-level retrieval.
 
-Chunk retrieval uses multiple representations with Qdrant-based filtering and fusion.
+Chunk retrieval combines OpenAI dense embeddings with Qdrant Native BM25 full-text payload indexes fused via Reciprocal Rank Fusion (RRF).
 
 Retrieved document provenance is preserved through the pipeline so the frontend can display the filenames used to answer a question.
 
@@ -289,10 +288,10 @@ LangSmith is used for tracing and observability.
 
 This makes it possible to inspect the actual execution path rather than evaluating only the final generated text.
 
-The repository currently records an evaluation baseline of:
+The retained baseline (`backend/evals/results/evaluation_2026-12-26_13-37-41.json`, 40 cases) records:
 
-- Router accuracy: **~98%**
-- Average answer quality: **~4.6 / 5**
+- Router accuracy: **100%**
+- Average answer quality: **4.73 / 5**
 
 These figures should be regenerated whenever the evaluation dataset or methodology changes.
 
@@ -345,8 +344,8 @@ PostgreSQL
 └── LangGraph checkpoints
 
 Qdrant
-├── Document summaries
-└── Document chunks
+├── document_summaries_v2
+└── documents_v2
 
 S3-compatible storage
 └── Uploaded documents
@@ -377,12 +376,9 @@ Tavily
 
 ### AI / Retrieval
 
-- OpenAI
+- OpenAI (`text-embedding-3-small` dense embeddings, chat/structured models)
 - LangGraph
-- Qdrant
-- Dense embeddings
-- Sparse retrieval
-- Late-interaction retrieval
+- Qdrant (Dense vectors + Native BM25 full-text indexes + RRF)
 - Tavily web search
 - LangSmith
 
@@ -448,20 +444,25 @@ The application configuration is defined in:
 backend/app/core/config.py
 ```
 
-Additional configuration used by the application includes:
+Additional runtime and optional configuration defined in `backend/app/core/config.py`:
 
 ```dotenv
-QDRANT_DOCUMENT_SUMMARY_COLLECTION=document_summaries
-MAX_FILE_SIZE=10485760
-CHUNK_SIZE=1000
+QDRANT_DOCUMENTS_COLLECTION=documents_v2
+QDRANT_DOCUMENT_SUMMARY_COLLECTION=document_summaries_v2
+MAX_FILE_SIZE=20971520
 RAG_CHUNK_SIZE=1000
-RAG_OVERLAP=100
-SUMMARY_CHUNK_GROUPING_THRESHOLD=10
-INTERMEDIATE_SUMMARY_THRESOLD=5
+RAG_OVERLAP=200
+SUMMARY_CHUNK_GROUPING_THRESHOLD=800
+INTERMEDIATE_SUMMARY_THRESOLD=2000
+MAX_SUMMARY_REDUCTION_ROUNDS=15
+MAX_REDUCER_INPUT_TOKENS=12000
+MAX_CONCURRENT_DOCUMENT_PROCESSING=1
+MAX_CONCURRENT_SUMMARIZATION_CALLS=3
 SENTRY_DSN=
 SENTRY_ENVIRONMENT=development
-EVAL_CONVO_ID=
 ```
+
+Optional test, evaluation, and tracing settings (`TEST_DATABASE_URL`, `EVAL_CONVO_ID`, and `LANGCHAIN_*`) are not required for production application startup, and are needed only when running PostgreSQL integration tests, evaluation runs, or LangSmith tracing.
 
 Use strong private values for `SECRET_KEY` and provider credentials.
 
@@ -568,13 +569,25 @@ data: [DONE]
 
 From `backend/`:
 
+Run the offline unit and layered test suite (no PostgreSQL instance required):
+
+```bash
+uv run pytest -m "not integration"
+```
+
+Run PostgreSQL integration tests (requires a running PostgreSQL service and configured `TEST_DATABASE_URL`):
+
+```bash
+uv run pytest -m integration
+```
+
+Run the complete test suite:
+
 ```bash
 uv run pytest
 ```
 
-The backend tests currently focus on application health and conversation behavior.
-
-The test environment requires PostgreSQL and the configured test settings.
+Tests cover AI/RAG ingestion, summarization and retrieval, LangGraph execution evaluation, authentication, conversations, documents (presigned S3 workflow and concurrency), chat SSE streaming, transaction atomicity, and PostgreSQL HTTP integration.
 
 ### Frontend
 
@@ -658,16 +671,29 @@ Conversation, chat, and document operations require bearer authentication.
 │   ├── app/
 │   │   ├── ai/
 │   │   │   ├── graph/
-│   │   │   ├── rag/
-│   │   │   └── ...
-│   │   ├── features/
+│   │   │   ├── prompts/
+│   │   │   └── rag/
+│   │   ├── contracts/
 │   │   ├── core/
+│   │   ├── features/
+│   │   │   ├── auth/
+│   │   │   ├── chat/
+│   │   │   ├── conversations/
+│   │   │   ├── documents/
+│   │   │   └── health/
+│   │   ├── integrations/
+│   │   │   ├── error_monitoring/
+│   │   │   └── tavily/
 │   │   └── main.py
 │   │
 │   ├── alembic/
 │   ├── evals/
+│   │   ├── chat_eval/
 │   │   ├── datasets/
-│   │   └── results/
+│   │   ├── evaluators/
+│   │   ├── results/
+│   │   └── runner/
+│   ├── scripts/
 │   ├── tests/
 │   └── pyproject.toml
 │
@@ -788,7 +814,7 @@ Synapse currently provides a functional full-stack AI assistant with:
 - Retrieval-aware LangGraph routing
 - Direct LLM responses
 - Uploaded-document RAG
-- Dense + sparse + late-interaction retrieval
+- Hybrid retrieval (OpenAI dense embeddings + Qdrant Native BM25 + RRF)
 - Qdrant document and chunk search
 - Tavily web retrieval
 - Combined RAG + web retrieval
@@ -813,8 +839,8 @@ Current recorded baseline:
 
 | Metric | Result |
 |---|---:|
-| Router accuracy | ~98% |
-| Average answer quality | ~4.6 / 5 |
+| Router accuracy | 100% |
+| Average answer quality | 4.73 / 5 |
 
 These numbers are tied to the current evaluation dataset and methodology and should be regenerated whenever either changes.
 

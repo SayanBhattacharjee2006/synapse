@@ -10,23 +10,17 @@ loaders = {
     "docx": load_word,
     "txt": load_txt,
     "md": load_markdown,
-    "markdown": load_markdown
+    "markdown": load_markdown,
 }
-
 
 
 async def load_document(file_path):
     ext = file_path.rsplit(".", 1)[-1].lower()
-    
-    if ext not in loaders.keys():
-        raise ValueError(f"Unsupported file type: {ext}")
-
     loader = loaders.get(ext)
-
-    logger.bind(loader=loader.__name__, file_extension=ext).info("document.loader.selected")
-
     if loader is None:
         raise ValueError(f"Unsupported file type: {ext}")
 
+    logger.bind(loader=loader.__name__, file_extension=ext).info(
+        "document.loader.selected"
+    )
     return await loader(file_path)
-

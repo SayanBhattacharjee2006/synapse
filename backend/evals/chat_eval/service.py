@@ -2,7 +2,7 @@ from typing import Any
 
 from langchain_core.messages import HumanMessage
 
-from app.features.chat.chat_eval.schema import EvaluationResult
+from evals.chat_eval.schema import EvaluationResult
 from evals.evaluators.graph_evaluator.graph_evaluator import (
     parse_task_event,
     validate_graph_execution,

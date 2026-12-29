@@ -14,7 +14,7 @@ from app.ai.schema import (
     EvaluatorResponseSchema,
     RouterType,
 )
-from app.features.chat.chat_eval.service import run_evaluation
+from evals.chat_eval.service import run_evaluation
 from evals.evaluators.answer_evaluator.schema import AnswerEvalSchema
 from evals.evaluators.graph_evaluator.graph_evaluator import (
     parse_task_event,

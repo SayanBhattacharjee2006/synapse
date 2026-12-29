@@ -24,6 +24,10 @@ async def client(db_session):
     app.dependency_overrides.clear()
 
 async def create_test_db():
+    if not settings.TEST_DATABASE_URL:
+        raise RuntimeError(
+            "TEST_DATABASE_URL must be configured to run PostgreSQL integration tests."
+        )
     engine  = create_async_engine(str(settings.TEST_DATABASE_URL).replace("/test", "/postgres"), isolation_level = "AUTOCOMMIT")
 
     async with engine.connect() as connection:
@@ -38,6 +42,10 @@ async def create_test_db():
 @pytest.fixture(scope="session")
 async def test_db():
     await create_test_db()
+    if not settings.TEST_DATABASE_URL:
+        raise RuntimeError(
+            "TEST_DATABASE_URL must be configured to run PostgreSQL integration tests."
+        )
     engine = create_async_engine(str(settings.TEST_DATABASE_URL))
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)

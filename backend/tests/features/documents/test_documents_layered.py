@@ -959,8 +959,9 @@ def test_23_application_services_do_not_import_concrete_sqlalchemy():
 def test_24_and_25_ai_rag_ownership_and_no_orm_import():
     """24. AI/RAG doesn't import Documents ORM models. 25. Summarization doesn't modify PostgreSQL."""
     rag_files = [
-        Path("app/ai/rag/ingestion/ingest.py"),
-        Path("app/ai/rag/services/document_summary_service.py"),
+        Path("app/ai/rag/ingestion/service.py"),
+        Path("app/ai/rag/vector_store/document_summaries.py"),
+        Path("app/ai/rag/document_knowledge_service.py"),
         Path("app/ai/rag/summarization/service.py"),
     ]
 
@@ -972,40 +973,15 @@ def test_24_and_25_ai_rag_ownership_and_no_orm_import():
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom) and node.module:
                 assert (
+                    "app.features.documents.infrastructure.persistence.models"
+                    not in node.module
+                ), f"Forbidden Document model import in {p}"
+                assert (
                     "app.features.documents.model" not in node.module
                 ), f"Forbidden Document model import in {p}"
                 assert (
                     "app.core.database" not in node.module
                 ), f"Summarization cannot open PostgreSQL sessions in {p}"
-
-
-def test_26_compatibility_imports_work():
-    """26. Existing compatibility imports remain functional."""
-    from app.features.documents.summary.schemas import (
-        DocumentProfile,
-        IntermediateSummary,
-    )
-    from app.features.documents.summary.service import (
-        generate_document_profile,
-    )
-    from app.features.documents.formatter import (
-        format_document_profile,
-        group_serializer,
-    )
-    from app.features.documents.model import (
-        Document,
-        ProcessingStatusEnum,
-        UploadStatusEnum,
-    )
-
-    assert DocumentProfile is not None
-    assert IntermediateSummary is not None
-    assert callable(generate_document_profile)
-    assert callable(format_document_profile)
-    assert callable(group_serializer)
-    assert Document is not None
-    assert ProcessingStatusEnum is not None
-    assert UploadStatusEnum is not None
 
 
 # ==============================================================================
@@ -1207,8 +1183,11 @@ async def test_s3_storage_adapter_operations_and_idempotent_delete():
         "ContentLength": 100,
         "ContentType": "application/pdf",
     }
+    async def _iter_chunked(_size: int):
+        yield b"test bytes"
+
     mock_body = AsyncMock()
-    mock_body.read.return_value = b"test bytes"
+    mock_body.content.iter_chunked = _iter_chunked
     mock_body.__aenter__.return_value = mock_body
     mock_body.__aexit__.return_value = None
     mock_client.get_object.return_value = {"Body": mock_body}

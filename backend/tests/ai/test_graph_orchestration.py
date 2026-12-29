@@ -6,22 +6,28 @@ from langgraph.checkpoint.memory import MemorySaver
 import pytest
 
 from app.ai.graph.graph import get_graph
-from app.ai.graph.nodes import (
-    document_aware_web_query_optimizer_node,
-    document_summary_retrieval_node,
-    evaluator_node,
+from app.ai.graph.nodes.context import (
     full_context_builder_node,
     llm_node,
+)
+from app.ai.graph.nodes.conversation import summarisation_node
+from app.ai.graph.nodes.document_retrieval import (
+    document_summary_retrieval_node,
     retreive_context_node,
+)
+from app.ai.graph.nodes.routing import (
+    evaluator_node,
     route_after_document_summary,
     route_after_evaluation,
-    summarisation_node,
+)
+from app.ai.graph.nodes.web_retrieval import (
+    document_aware_web_query_optimizer_node,
     web_retreival_node,
 )
 from app.ai.graph.state import GraphState
+from app.ai.rag.retrieval.schemas import DocumentSummarySchema
 from app.ai.schema import (
     DocumentAwareWebQuerySchema,
-    DocumentSummarySchema,
     EvaluatorResponseSchema,
     RouterType,
 )

@@ -2,7 +2,6 @@ from typing import AsyncIterator
 import uuid
 
 from app.core.logging import logger
-from app.features.chat.application.exceptions import ConversationNotFoundError
 from app.features.chat.application.interfaces.chat_engine import ChatEngine
 from app.features.chat.application.interfaces.conversation_operations import (
     ConversationOperations,

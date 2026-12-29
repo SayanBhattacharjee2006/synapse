@@ -52,6 +52,10 @@ def save_evaluation_result(result, output_dir="evals/results"):
 
 
 async def orchestrator(json_path: str):
+    if not settings.EVAL_CONVO_ID:
+        raise RuntimeError(
+            "EVAL_CONVO_ID must be configured to run evaluation orchestrator."
+        )
 
     valid_inputs, valid_outputs = validate_dataset(json_path)
 
