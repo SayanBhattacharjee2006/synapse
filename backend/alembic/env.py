@@ -1,7 +1,7 @@
 from logging.config import fileConfig
 from app.core.config import settings
-from app.core.database import Base
-from sqlalchemy.ext.asyncio import async_engine_from_config
+from app.core.database import Base, prepare_asyncpg_connection_params
+from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy import pool
 import asyncio
 from alembic import context
@@ -15,7 +15,13 @@ from app.features.documents.infrastructure.persistence.models import Document
 # access to the values within the .ini file in use.
 config = context.config
 
-config.set_main_option("sqlalchemy.url", str(settings.DATABASE_URL))
+asyncpg_url, asyncpg_connect_args = prepare_asyncpg_connection_params(
+    str(settings.DATABASE_URL)
+)
+config.set_main_option(
+    "sqlalchemy.url",
+    asyncpg_url.render_as_string(hide_password=False).replace("%", "%%"),
+)
 
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.
@@ -79,10 +85,10 @@ async def run_migrations_online():
 
     """
 
-    connectable = async_engine_from_config(
-        config.get_section(config.config_ini_section),
-        prefix="sqlalchemy.",
+    connectable = create_async_engine(
+        asyncpg_url,
         poolclass=pool.NullPool,
+        connect_args=asyncpg_connect_args,
     )
 
     async with connectable.connect() as connection:

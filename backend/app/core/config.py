@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     # App
     APP_ENV: str
     TEST_DATABASE_URL: PostgresDsn | None = None
+    CORS_ALLOWED_ORIGINS: str = "http://localhost:5173"
 
     SECRET_KEY:str | None = None
     ALGORITHM:str = "HS256"
@@ -25,6 +26,7 @@ class Settings(BaseSettings):
 
     #vector store
     QDRANT_URL:str
+    QDRANT_API_KEY: str | None = None
     QDRANT_DOCUMENTS_COLLECTION:str
     QDRANT_DOCUMENT_SUMMARY_COLLECTION:str
 
@@ -79,6 +81,13 @@ class Settings(BaseSettings):
         self.SECRET_KEY = "dev-only-insecure-secret-key-change-me"
         return self
 
+
+    def get_cors_allowed_origins(self) -> list[str]:
+        return [
+            origin.strip().rstrip("/")
+            for origin in self.CORS_ALLOWED_ORIGINS.split(",")
+            if origin.strip()
+        ]
 
     model_config = SettingsConfigDict(
         env_file="../.env",

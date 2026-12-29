@@ -1,16 +1,36 @@
-from loguru import logger
-import sys
+import os
 from pathlib import Path
+import sys
+
+from loguru import logger
+
+from app.core.config import settings
 
 
 def configure_logging():
+    # remove default logger
+    logger.remove()
+
+    is_production = settings.APP_ENV.lower() in {"production", "prod"}
+    if is_production:
+        log_level = os.getenv("LOG_LEVEL", "INFO").upper()
+        logger.add(
+            sys.stdout,
+            format=(
+                "{time:YYYY-MM-DD HH:mm:ss.SSS} | "
+                "{level:<8} | "
+                "{name}:{function}:{line} | "
+                "{message} | "
+                "{extra}"
+            ),
+            level=log_level,
+            colorize=False,
+        )
+        return
 
     Path("log").mkdir(exist_ok=True)
 
-    #remove default logger
-    logger.remove()
-
-    # Logger configuration 1 for development 
+    # Logger configuration 1 for development
     logger.add(
         sys.stdout,
         format=(
@@ -21,9 +41,9 @@ def configure_logging():
             "<magenta>{extra}</magenta>"
         ),
         level="DEBUG",
-        colorize=True
+        colorize=True,
     )
-    # Logger configuration 2 for production (filterable with grafana Loki)
+    # Logger configuration 2 for local structured log files
     logger.add(
         "log/synapse_{time}.log",
         format="{message}",
@@ -34,9 +54,7 @@ def configure_logging():
         level="INFO",
     )
 
-
     # Logger configuration 3 for error handling
-
     logger.add(
         "log/synapse_error_{time}.log",
         format="{message}",

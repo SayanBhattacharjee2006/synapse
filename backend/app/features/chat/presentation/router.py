@@ -45,4 +45,8 @@ async def chat(
     return StreamingResponse(
         format_sse_stream(event_stream),
         media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
     )

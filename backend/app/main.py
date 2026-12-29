@@ -13,9 +13,7 @@ from app.features.documents.presentation.router import router as documents_route
 from app.core.logging import configure_logging, logger
 from app.integrations.error_monitoring.sentry import configure_sentry
 
-origins = [
-    'http://localhost:5173',
-]
+origins = settings.get_cors_allowed_origins()
 
 configure_sentry()
 
