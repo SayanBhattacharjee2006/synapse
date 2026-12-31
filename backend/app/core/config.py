@@ -5,6 +5,7 @@ class Settings(BaseSettings):
   
     # Database
     DATABASE_URL:PostgresDsn
+    DATABASE_URL_UNPOOLED : PostgresDsn | None = None
 
     # LangSmith (optional for application startup; read by LangChain/LangSmith via environment)
     LANGCHAIN_TRACING_V2: bool = False
