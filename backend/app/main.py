@@ -3,6 +3,8 @@ from app.features.health.router import router as health_router
 from app.features.conversations.presentation.router import router as conversation_router
 from contextlib import asynccontextmanager
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver # type: ignore
+from psycopg.rows import dict_row
+from psycopg_pool import AsyncConnectionPool
 from app.core.config import settings
 from app.ai.graph.graph import get_graph
 from app.features.chat.presentation.router import router as chat_router
@@ -26,8 +28,25 @@ async def lifespan(app: FastAPI):
 
     logger.info("application.startup")
 
-    async with AsyncPostgresSaver.from_conn_string(str(settings.DATABASE_URL).replace("+asyncpg", "")) as checkpoint_saver:
+    checkpoint_conninfo = str(settings.DATABASE_URL).replace("+asyncpg", "")
+    async with AsyncConnectionPool(
+        conninfo=checkpoint_conninfo,
+        min_size=1,
+        max_size=3,
+        max_idle=300.0,
+        max_lifetime=1800.0,
+        check=AsyncConnectionPool.check_connection,
+        kwargs={
+            "autocommit": True,
+            "prepare_threshold": 0,
+            "row_factory": dict_row,
+        },
+        open=False,
+    ) as checkpoint_pool:
+        await checkpoint_pool.open(wait=True)
+        checkpoint_saver = AsyncPostgresSaver(checkpoint_pool)
         await checkpoint_saver.setup()
+        app.state.checkpoint_pool = checkpoint_pool
         app.state.checkpoint_saver = checkpoint_saver
         app.state.graph = get_graph(checkpoint_saver)
         logger.info("application.ready")
