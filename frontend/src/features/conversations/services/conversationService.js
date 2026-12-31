@@ -1,7 +1,7 @@
 import api from "@/library/api.js";
 
 export const getConversations = async () => {
-    const response = await api.get("/conversations");
+    const response = await api.get("/conversations/");
     return response;
 };
 
@@ -11,7 +11,7 @@ export const getConversationsById = async (conversationId) => {
 };
 
 export const createConversations = async () => {
-    const response = await api.post("/conversations", {});
+    const response = await api.post("/conversations/", {});
     return response;
 };
 
